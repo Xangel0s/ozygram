@@ -22,11 +22,14 @@ async fn test_monolith_cli_has_embedded_mcp_server() {
     // Must have the unified canonical 6-tool suite embedded in the single binary by default
     assert!(active_tools.iter().any(|t| t["name"] == "ozy_refactor"));
     assert!(active_tools.iter().any(|t| t["name"] == "ozy_explore"));
-    assert!(active_tools.iter().any(|t| t["name"] == "ozy_simulate"));
-    assert!(active_tools.iter().any(|t| t["name"] == "ozy_apply"));
+    assert!(active_tools.iter().any(|t| t["name"] == "ozy_plan"));
+    assert!(active_tools.iter().any(|t| t["name"] == "ozy_doctor"));
     assert!(active_tools.iter().any(|t| t["name"] == "ozy_memory"));
     assert!(active_tools.iter().any(|t| t["name"] == "ozy_read_blob"));
     assert_eq!(active_tools.len(), 6);
+
+    // Legacy aliases stay callable in the full catalog
+    assert!(active_tools.iter().all(|t| t["name"] != "ozy_simulate"));
 
     // When all=true is requested, returns the full catalog of 31 tools (4 new canonical + 27 legacy)
     let req_all = mcp_common::JsonRpcRequest {

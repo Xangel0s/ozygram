@@ -189,23 +189,23 @@ The wizard automatically discovers and writes verified JSON-RPC configurations f
 
 ## Canonical 6-Tool Workflow (v0.2.7)
 
-Ozygram consolidates all code lifecycle operations into **6 fundamental canonical tools** active by default (reducing tool schema context consumption by over 80% while retaining 31 underlying specialized commands accessible via `all: true`):
+Ozygram consolidates all code lifecycle operations into **6 fundamental canonical tools** active by default (measured schema cost: 6,054 chars / ~1,513 tokens per turn, versus 7,834 chars for the previous set; `tools/list` accepts `all: true` to expose the remaining specialized commands):
 
 ```text
 +--------------------+-----------------------------------------------------------------------------------+
 | Canonical Tool     | Operational Scope & Architectural Directive                                       |
 +--------------------+-----------------------------------------------------------------------------------+
-| 1. ozy_explore     | Topological discovery, blast radius impact, AST contracts & OzyBrain Router.      |
-|                    | ACTIONS: "contracts", "impact", "summary", "symbol", "tree", "search", "route"   |
+| 1. ozy_explore     | Topological discovery, blast radius impact, AST contracts & literal search.       |
+|                    | ACTIONS: "contracts", "impact", "summary", "symbol", "tree", "search", "view"    |
 +--------------------+-----------------------------------------------------------------------------------+
 | 2. ozy_refactor    | [PRIMARY] 1-Turn Atomic In-RAM Refactoring pipeline.                              |
 |                    | GUARANTEE: SANDBOX_INVARIANT_COW_RAM_ONLY (100% physical disk untouched).         |
 +--------------------+-----------------------------------------------------------------------------------+
-| 3. ozy_simulate    | Multi-step volatile RAM dry-run for complex multi-module mutation trees.          |
-|                    | DIRECTIVE: "Simulate candidate mutations across all callers before disk write."   |
+| 3. ozy_plan        | Active-Inference EFE-MCTS planner: topological edit order + reverse blast radius. |
+|                    | DIRECTIVE: "Call on turn 1 for any plan, audit, new module or multi-file change." |
 +--------------------+-----------------------------------------------------------------------------------+
-| 4. ozy_apply       | Verified atomic disk mutation (applied only after strict user/agent approval).    |
-|                    | DIRECTIVE: "Commit verified RAM state to physical disk."                         |
+| 4. ozy_doctor      | Excel/OpenXML inspection, syntax gates, SQL migration linter, duplicate finder.   |
+|                    | DIRECTIVE: "Never write ad-hoc openpyxl or shell inspection scripts."             |
 +--------------------+-----------------------------------------------------------------------------------+
 | 5. ozy_memory      | Git-First Markdown memory synchronization (.ozy/memories/), vaccines & gotchas.   |
 |                    | DIRECTIVE: "Save architectural invariant or bug post-fix lesson into memory."     |
@@ -214,6 +214,8 @@ Ozygram consolidates all code lifecycle operations into **6 fundamental canonica
 |                    | DIRECTIVE: "Inspect large documentation or assets without context exhaustion."     |
 +--------------------+-----------------------------------------------------------------------------------+
 ```
+
+> `ozy_simulate`, `ozy_apply` and `ozy_patch` remain available as dispatch aliases (`action="simulate"` / `action="apply"` on `ozy_refactor`), but they are no longer part of the default schema.
 
 > For exhaustive parameter specifications, types, and schema documentation, refer to the [Master Tools & Use Cases Guide](docs/herramientas-casos-de-uso.md).
 
@@ -230,6 +232,7 @@ Developers can inspect system state, query trajectories, and manage local storag
 | `ozymem dream run` | Trajectory Tuner | Manually executes an offline consolidation pass (Git commit mining, Amygdala scars, and invariant vaccines). |
 | `ozymem dream tree` | Visualizer | Exports the MCTS decision trajectory forest as a renderable Mermaid diagram. |
 | `ozymem doctor` | Rust Core | Verifies local environment configuration, dependency graph consistency, and SQLite database connectivity. |
+| `ozymem stats` | Telemetry | Real token Pareto: per-tool/action output spend, fixed `tools/list` schema cost per turn, calls per session, and identical-query repetition rate (read from `.ozymem/telemetry.db`). Add `--json` for machine consumption. |
 | `ozygram serve` | MCP Host | Runs the monolithic high-performance MCP stdio server for AI coding agent clients. |
 
 ---

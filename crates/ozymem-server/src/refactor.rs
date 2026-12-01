@@ -124,7 +124,7 @@ pub async fn handle_refactor(
             external_dependents.len()
         ));
         for ext in external_dependents.iter().take(8) {
-            out.push_str(&format!("  • {}\n", ext));
+            out.push_str(&format!("  - {}\n", ext));
         }
         if external_dependents.len() > 8 {
             out.push_str(&format!("  ... and {} more\n", external_dependents.len() - 8));
@@ -275,7 +275,7 @@ pub async fn handle_explore(
             } else {
                 let mut out = format!("Found {} match(es) for symbol '{}':\n", matches.len(), symbol_name);
                 for m in matches {
-                    out.push_str(&format!("  • {}\n", m));
+                    out.push_str(&format!("  - {}\n", m));
                 }
                 out
             }
@@ -373,9 +373,9 @@ pub async fn handle_explore(
             out.push_str("Status: OPTIMAL_WORKFLOW_RESOLVED\n\n");
 
             out.push_str("[DIRECTIVE: ANTI_PATTERNS_VETO]\n");
-            out.push_str("⛔ DO NOT use grep, findstr, or shell searches.\n");
-            out.push_str("⛔ DO NOT read files line-by-line (chunked slices).\n");
-            out.push_str("✅ Execute the preloaded tool call below.\n\n");
+            out.push_str("[VETO] Do not use grep, findstr, or shell searches.\n");
+            out.push_str("[VETO] Do not read files line-by-line (chunked slices).\n");
+            out.push_str("[OK] Execute the preloaded tool call below.\n\n");
 
             if let Some(file) = &matched_file {
                 let (effective, resolved) = crate::symbols::resolve_effective_path(backend, file);
@@ -406,29 +406,10 @@ pub async fn handle_explore(
                     }))?);
                     out.push_str("\n```\n");
                 } else {
-                    out.push_str("[RECOMMENDED_NEXT_TOOL]: ozy_explore (Contracts)\n");
-                    out.push_str("```json\n");
-                    out.push_str(&serde_json::to_string_pretty(&json!({
-                        "tool": "ozy_explore",
-                        "arguments": {
-                            "file_path": target_path,
-                            "action": "contracts"
-                        },
-                        "rationale": "Extracts structural AST signatures saving 70-95% tokens compared to raw file reads."
-                    }))?);
-                    out.push_str("\n```\n");
+                    out.push_str(&format!("next: ozy_explore(action='contracts', file_path='{}')\n", target_path));
                 }
             } else {
-                out.push_str("[RECOMMENDED_NEXT_TOOL]: ozy_explore (Contracts / Search)\n");
-                out.push_str("```json\n");
-                out.push_str(&serde_json::to_string_pretty(&json!({
-                    "tool": "ozy_explore",
-                    "arguments": {
-                        "action": "contracts",
-                        "file_path": "<target_file>"
-                    }
-                }))?);
-                out.push_str("\n```\n");
+                out.push_str("next: ozy_explore(action='contracts', file_path='<target_file>')\n");
             }
 
             out
@@ -457,7 +438,7 @@ pub async fn handle_explore(
             } else {
                 let mut out = format!("Found {} occurrence(s) for '{}':\n", matches.matches.len(), query);
                 for m in matches.matches {
-                    out.push_str(&format!("  • {}:{} - {}\n", m.file_path, m.line_number, m.line_content.trim()));
+                    out.push_str(&format!("  - {}:{} - {}\n", m.file_path, m.line_number, m.line_content.trim()));
                 }
                 out
             }
@@ -516,7 +497,6 @@ pub async fn handle_explore(
                     out.push_str(&format!("{:4} | {}\n", start + idx, line));
                 }
                 out.push_str("--------------------------------------------------\n");
-                out.push_str("[COGNITIVE_DIRECTIVE]: To edit or refactor this code, call ozy_refactor(file_path=\"...\") with action=\"simulate\" directly in volatile RAM.");
                 out
             }
         }
@@ -572,14 +552,13 @@ pub async fn handle_explore(
             let history = backend.get_historical_engram_solutions(file_path).await.unwrap_or_default();
             let neighbors = backend.get_graph_neighbors(file_path).await.ok();
             let last_git = get_last_commit(file_path).await;
-            let mut formatted = format_file_context_enriched(
+            let formatted = format_file_context_enriched(
                 ctx.as_ref(),
                 file_path,
                 &history,
                 neighbors.as_ref(),
                 last_git.as_deref(),
             );
-            formatted.push_str("\n\n[COGNITIVE_DIRECTIVE]: To edit or refactor this file, DO NOT use read_file line-by-line. Call ozy_refactor(file_path=\"...\") with action=\"simulate\" directly in volatile RAM.");
             formatted
         }
     };
@@ -656,14 +635,14 @@ async fn generate_sdd_spec(
         if let Ok(Some(ctx)) = backend.get_file_context(&resolved).await {
             if !ctx.functions.is_empty() {
                 for f in &ctx.functions {
-                    ast_snippet.push_str(&format!("  • {} [{}] (lines {}-{})\n", f.name, f.kind, f.start_line, f.end_line));
+                    ast_snippet.push_str(&format!("  - {} [{}] (lines {}-{})\n", f.name, f.kind, f.start_line, f.end_line));
                 }
             }
         }
     }
 
     if ast_snippet.is_empty() {
-        ast_snippet = "  • (No existing AST functions indexed; new module interface to be specified)\n".to_string();
+        ast_snippet = "  - (No existing AST functions indexed; new module interface to be specified)\n".to_string();
     }
 
     // Blast Radius & Impact
@@ -716,13 +695,13 @@ async fn generate_sdd_spec(
     spec.push_str("- **Never**: Commit secrets or credentials, bypass failing test assertions, modify vendor files.\n");
     spec.push_str("- **Allowed External Dependents (Blast Radius)**:\n");
     if external_allowed.is_empty() {
-        spec.push_str("  • None (Self-contained module)\n");
+        spec.push_str("  - None (Self-contained module)\n");
     } else {
         for ext in external_allowed.iter().take(10) {
-            spec.push_str(&format!("  • `{}`\n", ext));
+            spec.push_str(&format!("  - `{}`\n", ext));
         }
         if external_allowed.len() > 10 {
-            spec.push_str(&format!("  • ... and {} more dependent files\n", external_allowed.len() - 10));
+            spec.push_str(&format!("  - ... and {} more dependent files\n", external_allowed.len() - 10));
         }
     }
     spec.push_str("\n");

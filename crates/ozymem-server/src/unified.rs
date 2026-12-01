@@ -325,7 +325,13 @@ pub async fn handle_unified_tool(
                                 .and_then(Value::as_u64)
                                 .unwrap_or(4000)
                                 as usize;
-                            let body = build_ozy_task_context(backend, query, max_tokens).await?;
+                            let verbose = tool_call
+                                .arguments
+                                .get("verbose")
+                                .and_then(Value::as_bool)
+                                .unwrap_or(false);
+                            let body =
+                                build_ozy_task_context(backend, query, max_tokens, verbose).await?;
                             ToolCallResult {
                                 content: vec![ContentBlock {
                                     kind: "text",

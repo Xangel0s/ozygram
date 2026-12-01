@@ -1250,8 +1250,8 @@ use tokio::sync::RwLock;
         let result = resp.result.unwrap();
         let tools = result["tools"].as_array().unwrap();
         assert!(
-            tools.len() >= 7,
-            "default tools/list should expose unified tools"
+            tools.len() == 6,
+            "default tools/list should expose the 6 canonical meta-tools"
         );
         assert!(
             tools.iter().all(|tool| tool
@@ -1377,14 +1377,12 @@ use tokio::sync::RwLock;
             .unwrap()
             .clone();
         for name in [
-            "ozy_context",
-            "ozy_memory",
-            "ozy_graph",
-            "ozy_code_doctor",
+            "ozy_explore",
+            "ozy_refactor",
+            "ozy_plan",
             "ozy_doctor",
-            "ozy_skills",
-            "ozy_brain",
-            "ozy_project",
+            "ozy_memory",
+            "ozy_read_blob",
         ] {
             assert!(
                 tools
@@ -1811,7 +1809,7 @@ pub fn process_payment(amount: f64) -> Result<(), String> {
             id: Some(json!(2)),
             method: "tools/call".to_string(),
             params: Some(
-                json!({"name":"ozy_context","arguments":{"action":"task","query":"payment"}}),
+                json!({"name":"ozy_context","arguments":{"action":"task","query":"payment","verbose":true}}),
             ),
         };
         let response = handle_request(&backend_ref, req, None, None)
@@ -1884,7 +1882,7 @@ pub fn get_user_by_id(id: u64) -> Option<String> {
             id: Some(json!(2)),
             method: "tools/call".to_string(),
             params: Some(
-                json!({"name":"ozy_context","arguments":{"action":"task","query":"order"}}),
+                json!({"name":"ozy_context","arguments":{"action":"task","query":"order","verbose":true}}),
             ),
         };
         let response = handle_request(&backend_ref, req, None, None)
@@ -2042,7 +2040,18 @@ pub fn audit_log(event: &str) -> bool {
             let mut guard = backend_ref.write().await;
             *guard = None;
         }
-        let _ = std::fs::remove_dir_all(tmp_root.join(".ozymem"));
+        // Windows keeps the SQLite files locked for a few milliseconds after the
+        // handle is dropped (the live watcher may still be releasing them), so
+        // retry the wipe instead of racing the filesystem.
+        let mut wiped = false;
+        for _ in 0..20 {
+            if std::fs::remove_dir_all(tmp_root.join(".ozymem")).is_ok() {
+                wiped = true;
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        assert!(wiped, "could not clear .ozymem before re-initializing");
 
         let reinit = mcp_common::JsonRpcRequest {
             jsonrpc: "2.0".to_string(),
@@ -2058,7 +2067,15 @@ pub fn audit_log(event: &str) -> bool {
             let guard = backend_ref.read().await;
             let gb = guard.as_ref().unwrap();
             let lessons = gb.recent_lessons(None, 10).await.unwrap();
-            assert_eq!(lessons.len(), 0, "Lessons should be empty on fresh DB");
+            assert_eq!(
+                lessons.len(),
+                0,
+                "Lessons should be empty on fresh DB, got: {:?}",
+                lessons
+                    .iter()
+                    .map(|l| (l.error_context.clone(), l.file_path.clone()))
+                    .collect::<Vec<_>>()
+            );
         }
 
         // 4. Import from git notes via MCP
@@ -2610,7 +2627,8 @@ pub fn audit_log(event: &str) -> bool {
                 "name": "ozy_context",
                 "arguments": {
                     "query": "migrate_memory_graph_tables",
-                    "max_tokens": 1500
+                    "max_tokens": 1500,
+                    "verbose": true
                 }
             })),
         };
@@ -3379,7 +3397,8 @@ export function handleReorderCard(a: number, b: number) {
                 "name": "ozy_context",
                 "arguments": {
                     "action": "task",
-                    "query": "carga puntual exportar excel filename"
+                    "query": "carga puntual exportar excel filename",
+                    "verbose": true
                 }
             })),
         };
@@ -4413,11 +4432,12 @@ class ControlProbeta(SQLModel, table=True):
         handle_request(&backend_ref, init_req, None, None).await.unwrap();
 
         // 1. Verify tools/list has updated schemas and descriptions
+        //    (legacy aliases live in the full catalog, exposed with all=true)
         let list_req = mcp_common::JsonRpcRequest {
             jsonrpc: "2.0".to_string(),
             id: Some(json!(2)),
             method: "tools/list".to_string(),
-            params: None,
+            params: Some(json!({"all": true})),
         };
         let list_resp = handle_request(&backend_ref, list_req, None, None).await.unwrap().unwrap();
         let tools = list_resp.result.unwrap()["tools"].as_array().unwrap().clone();

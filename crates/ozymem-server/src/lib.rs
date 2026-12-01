@@ -21,6 +21,7 @@ pub mod dispatch;
 pub mod symbols;
 pub mod refactor;
 pub mod idle_watcher;
+pub mod telemetry;
 
 use ozymem_core::graph_backend::GraphBackend;
 use ozymem_core::mcp_common;
@@ -95,14 +96,60 @@ pub async fn run_mcp_server() -> anyhow::Result<()> {
                     .ok()
                     .and_then(|v| v.trim().parse::<u64>().ok())
                     .unwrap_or(15);
-                let timeout_res = tokio::time::timeout(
-                    std::time::Duration::from_secs(timeout_secs),
-                    handle_request(&backend_clone, request, Some(&notifier_clone), Some(&subscribed_clone)),
-                )
-                .await;
+                let call_meta = telemetry::extract_call_meta(&request);
+                let started = std::time::Instant::now();
+
+                // The task-local carries the pre-compaction output size from the
+                // formatter layer back to this dispatcher wrapper.
+                let work = async {
+                    let timeout_res = tokio::time::timeout(
+                        std::time::Duration::from_secs(timeout_secs),
+                        handle_request(&backend_clone, request, Some(&notifier_clone), Some(&subscribed_clone)),
+                    )
+                    .await;
+                    let raw_chars = telemetry::RAW_OUTPUT_CHARS
+                        .try_with(|cell| cell.get())
+                        .unwrap_or(0);
+                    (timeout_res, raw_chars)
+                };
+                let (timeout_res, raw_chars) =
+                    telemetry::RAW_OUTPUT_CHARS.scope(std::cell::Cell::new(0), work).await;
 
                 match timeout_res {
-                    Ok(Ok(Some(response))) => {
+                    Ok(Ok(Some(mut response))) => {
+                        if let Some(meta) = call_meta {
+                            let project_root = {
+                                let guard = backend_clone.read().await;
+                                guard.as_ref().and_then(|gb| gb.project_path())
+                            };
+                            let repeated = telemetry::was_called_before(
+                                project_root.as_deref(),
+                                &meta.tool,
+                                &meta.action,
+                                &meta.args_hash,
+                            );
+                            if repeated {
+                                telemetry::prepend_duplicate_alert(
+                                    &mut response,
+                                    &meta.tool,
+                                    &meta.action,
+                                );
+                            }
+                            let out_chars = telemetry::response_size_chars(&response);
+                            let raw_chars = raw_chars.max(out_chars);
+                            telemetry::record_call(&telemetry::CallRecord {
+                                project_root: project_root.as_deref(),
+                                tool: &meta.tool,
+                                action: &meta.action,
+                                args_hash: &meta.args_hash,
+                                input_tokens: meta.input_tokens,
+                                output_tokens: (out_chars / 4) as i64,
+                                raw_output_tokens: (raw_chars / 4) as i64,
+                                latency_ms: started.elapsed().as_millis() as i64,
+                                is_repeated: repeated,
+                                is_error: telemetry::response_is_error(&response),
+                            });
+                        }
                         if let Ok(payload) = serde_json::to_string(&response) {
                             let _ = stdout_tx_clone.send(payload);
                         }

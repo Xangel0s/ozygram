@@ -150,45 +150,19 @@ pub async fn handle_request(
                 instructions: Some(
                     r#"[protocol]
 name = "ozy"
-rule = "cow_ram_refactor_before_disk"
+mode = "hybrid_routing"
 
-[anti_patterns]
-veto = ["line_by_line_reading", "raw_grep_before_ast", "direct_disk_writes_without_sim", "read_file_when_contracts_exist"]
-rule = "DO NOT use read_file or grep/findstr. Always use ozy_explore(action='route'), ozy_explore(action='contracts'), ozy_explore(action='view'), or ozy_explore(action='search'). In /plan mode, generate diffs strictly from ozy_refactor dry-runs."
+DECISION TREE (when to use ozygram vs native tools):
+1. Unknown target, multi-module impact or "where is X" -> ozy_explore(action="impact"|"contracts"|"search").
+2. Any plan, audit, new module or multi-file refactor -> ozy_plan(goal="...").
+3. Signature or multi-file change -> ozy_refactor(action="simulate") then action="apply".
+4. Excel (.xlsx/.xls), syntax or migrations -> ozy_doctor(action="excel_data"|"templates"|"syntax"|"audit_migrations").
+5. Gotchas, decisions, conventions -> ozy_memory(action="search"|"save").
+6. Small known single-file edit (<50 lines, no signature change) -> native read_file/edit_file. Never chunk-slide the same file.
 
-[routing_shortcuts]
-to_explore = "ozy_explore(action='contracts', file_path='...')"
-to_view = "ozy_explore(action='view', file_path='...', start_line=..., end_line=...)"
-to_search = "ozy_explore(action='search', query='...')"
-to_route_prompt = "ozy_explore(action='route', query='user task objective')"
-to_refactor = "ozy_refactor(action='simulate', file_path='...')"
-to_find_symbol = "ozy_explore(action='symbol', symbol_name='...')"
-
-[plan_integration]
-rule = "when_plan_mode_active_use_ram_dry_run_for_diffs"
-directive = "When drafting an implementation plan (/plan), use ozy_explore for research and ozy_refactor(action='simulate') for diffs. NEVER use read_file for whole files when AST contracts exist. Keep physical disk 100% untouched until plan approval."
-
-[tools.ozy_refactor]
-primary = true
-default_action = "simulate"
-guarantee = "SANDBOX_INVARIANT_COW_RAM_ONLY: physical disk 100% untouched until approved"
-
-[tools.ozy_explore]
-default = "contracts"
-modes = ["contracts", "view", "impact", "summary", "symbol", "tree", "search", "route"]
-
-[tools.ozy_simulate]
-role = "multi_step_ram_dry_run"
-
-[tools.ozy_apply]
-role = "verified_disk_mutation"
-
-[tools.ozy_memory]
-post_fix_hook = "save_gotcha"
-persist = ".ozy/memories/"
-
-[tools.ozy_read_blob]
-paging_threshold = 14000"#.to_string()
+[tools]
+primary = ["ozy_explore", "ozy_refactor", "ozy_plan", "ozy_doctor", "ozy_memory", "ozy_read_blob"]
+paging_threshold = 4000"#.to_string()
                 ),
             };
 

@@ -10,38 +10,38 @@ pub fn handle_tools_list(
             let tools = vec![
                 mcp_common::ToolDefinition {
                     name: "ozy_refactor",
-                    description: "[RECOMMENDED WORKFLOW META-TOOL] Performs atomic in-RAM refactoring in a single turn. Automatically projects topological blast radius, inspects AST contracts, and simulates Copy-On-Write patch in volatile RAM before writing to disk. Supports action='simulate' (default, 100% in RAM, disk unchanged) and action='apply' (writes verified patch to disk).",
+                    description: "[META-TOOL: ATOMIC REFACTOR] Single-turn refactor with blast radius + AST contracts + Copy-On-Write simulation. action='simulate' (default, RAM only) | action='apply' (writes verified patch). Replaces ozy_simulate, ozy_apply, ozy_patch and native edit_file for multi-file changes.",
                     input_schema: json!({
                         "type": "object",
                         "properties": {
-                            "file_path": { "type": "string", "description": "Relative or absolute path to the target file." },
+                            "file_path": { "type": "string", "description": "Target file path." },
                             "target_code": { "type": "string", "description": "Exact code block to replace." },
-                            "replacement": { "type": "string", "description": "New refactored code replacement." },
-                            "target_symbol": { "type": "string", "description": "Optional: Symbol/function name to replace." },
-                            "candidate_code": { "type": "string", "description": "Optional: Full replacement body for target_symbol." },
-                            "action": { "type": "string", "enum": ["simulate", "apply"], "default": "simulate", "description": "simulate runs 100% in RAM without touching disk; apply writes verified patch to disk." },
-                            "max_hops": { "type": "integer", "default": 2, "description": "Blast radius exploration depth in dependency graph." }
+                            "replacement": { "type": "string", "description": "New code block." },
+                            "target_symbol": { "type": "string", "description": "Symbol name to replace." },
+                            "candidate_code": { "type": "string", "description": "Full replacement body for target_symbol." },
+                            "action": { "type": "string", "enum": ["simulate", "apply"], "default": "simulate", "description": "simulate = RAM only; apply = write verified patch." },
+                            "max_hops": { "type": "integer", "default": 2, "description": "Blast radius depth." }
                         },
                         "required": ["file_path"]
                     }),
                 },
                 mcp_common::ToolDefinition {
                     name: "ozy_explore",
-                    description: "[WORKFLOW STEP 1: EXPLORE & COGNITIVE ROUTER] Unified discovery tool. Supports action='route' (analyzes natural language prompt and returns preloaded ozy_refactor tool call), action='contracts' (AST contract skeletons), action='view' (inspects code slices, symbols, or non-AST files with line numbers and Blast Radius, replacing read_file), 'impact' (blast radius), 'symbol', 'tree', 'summary', 'search' (finds occurrences across codebase, replacing grep), action='capability_map' (Phase 0 SDD: topological module matrix with acyclic build order), and action='spec' (Phase 1 SDD: generates 6-area living specification anchored in real AST contracts).",
+                    description: "[META-TOOL: EXPLORE] Replaces read_file, grep and findstr. Actions: 'impact' (blast radius), 'contracts' (AST signatures), 'view' (numbered code slice), 'search', 'symbol', 'tree', 'summary'. Use for unknown targets or multi-module questions.",
                     input_schema: json!({
                         "type": "object",
                         "properties": {
-                            "file_path": { "type": "string", "description": "Target file for contracts, view, spec, or impact analysis." },
+                            "file_path": { "type": "string" },
                             "action": { "type": "string", "enum": ["contracts", "view", "impact", "symbol", "tree", "summary", "search", "route", "capability_map", "spec"], "default": "contracts" },
-                            "symbol_name": { "type": "string", "description": "Function or class name when action='symbol' or action='view'." },
-                            "query": { "type": "string", "description": "Text query when action='search' or natural language objective when action='route'/'spec'/'capability_map'." },
-                            "initiative": { "type": "string", "description": "Initiative name or high-level title when action='capability_map'." },
-                            "module": { "type": "string", "description": "Module ID when action='spec' or action='capability_map'." },
-                            "objective": { "type": "string", "description": "User story or feature goal when action='spec'." },
-                            "start_line": { "type": "integer", "description": "Starting line when action='view'." },
-                            "end_line": { "type": "integer", "description": "Ending line when action='view'." },
-                            "max_matches": { "type": "integer", "default": 30, "description": "Max search results when action='search'." },
-                            "depth": { "type": "integer", "default": 2, "description": "Exploration or impact depth." }
+                            "symbol_name": { "type": "string" },
+                            "query": { "type": "string", "description": "Search text or goal." },
+                            "initiative": { "type": "string" },
+                            "module": { "type": "string" },
+                            "objective": { "type": "string" },
+                            "start_line": { "type": "integer" },
+                            "end_line": { "type": "integer" },
+                            "max_matches": { "type": "integer", "default": 30 },
+                            "depth": { "type": "integer", "default": 2 }
                         }
                     }),
                 },
@@ -102,18 +102,18 @@ pub fn handle_tools_list(
                 },
                 mcp_common::ToolDefinition {
                     name: "ozy_plan",
-                    description: "[MANDATORY STEP 1 FOR ANY PLAN, AUDIT, NEW MODULE, OR REFACTORING] DO NOT write manual plans in markdown. ALWAYS invoke this tool on Turn 1 when asked to plan, audit, design, or implement any feature or module. Native Rust Active Inference EFE-MCTS planner: generates topological edit sequences in strict dependency order, reverse blast radius analysis, and caller arity verification in < 1 second. Replaces ozy_brain(action='plan').",
+                    description: "[META-TOOL: PLAN] Call on turn 1 for any plan, audit, new module or refactor. Native EFE-MCTS planner returns the strict topological edit sequence, reverse blast radius and caller arity checks in under 1s. Replaces manual markdown plans.",
                     input_schema: json!({
                         "type": "object",
                         "properties": {
-                            "goal": { "type": "string", "description": "Objetivo específico de la tarea de ingeniería o refactorización" },
-                            "file_path": { "type": "string", "description": "Archivo semilla o punto de partida opcional" },
-                            "project": { "type": "string", "description": "Proyecto activo" },
+                            "goal": { "type": "string", "description": "Engineering goal or refactor objective." },
+                            "file_path": { "type": "string", "description": "Optional seed file." },
+                            "project": { "type": "string", "description": "Active project." },
                             "max_tokens": { "type": "integer", "default": 4000 },
                             "critique_role": {
                                 "type": "string",
                                 "enum": ["architect", "security_critic", "code_reviewer", "test_engineer"],
-                                "description": "Rol dialéctico opcional para evaluar la tarea con una perspectiva especializada"
+                                "description": "Optional specialist critique role."
                             }
                         },
                         "required": ["goal"],
@@ -136,6 +136,7 @@ pub fn handle_tools_list(
                             "file_path": { "type": "string", "description": "File path for action=file" },
                             "project_name": { "type": "string", "description": "Registered project name for action=project" },
                             "max_tokens": { "type": "integer", "default": 4000 },
+                            "verbose": { "type": "boolean", "default": false, "description": "Include engram cache, speculative prefetch, graph topology and cascade pipeline blocks." },
                             "lod": { "type": "string", "enum": ["macro", "contracts", "full"], "default": "contracts", "description": "Level of Detail: macro (LOD 0, high-level summary/neighbors), contracts (LOD 1, AST skeleton with types and signatures), full (LOD 2, complete source code)" },
                             "limit": { "type": "integer", "default": 20 }
                         },
@@ -144,18 +145,18 @@ pub fn handle_tools_list(
                 },
                 mcp_common::ToolDefinition {
                     name: "ozy_memory",
-                    description: "[MANDATORY STEP 3: POST-BUGFIX & GOTCHA PERSISTENCE] [PERSISTENT TEAM MEMORY ENGINE] Git-first team memories and lessons learned: search, save, and sync gotchas, architectural decisions, and bugfixes. Prevents repeating past mistakes and preserves institutional knowledge merge-conflict-free.",
+                    description: "[META-TOOL: MEMORY] Git-first team memory: search, save and sync gotchas, decisions and conventions. Actions: 'search', 'save', 'file', 'symbol', 'recent', 'similar', 'sync_markdown', 'export_git_notes', 'import_git_notes'.",
                     input_schema: json!({
                         "type": "object",
                         "properties": {
                             "action": {
                                 "type": "string",
-                                "enum": ["record", "search", "file", "symbol", "recent", "similar", "session_start", "session_end", "save", "get", "timeline", "delete", "prompt", "passive", "sync_markdown", "export_markdown", "scan_markdown", "export_git_notes", "import_git_notes"],
+                                "enum": ["search", "save", "file", "symbol", "recent", "similar", "get", "timeline", "sync_markdown", "export_git_notes", "import_git_notes"],
                                 "default": "search",
-                                "description": "Acción a ejecutar. Parámetros requeridos según acción:\n- 'search': query (req), [min_score, limit]\n- 'get': id (req)\n- 'save' / 'record': title (req), content (req), [kind, topic_key]\n- 'session_start' / 'session_end': session_id (req)\n- 'file': file_path (req)\n- 'symbol': symbol_name (req), [file_path]\n- 'timeline': [topic_key, session_id, limit]\n- 'delete': id (req)\n- 'sync_markdown': sincroniza memorias Git (.ozy/memories) a SQLite\n- 'export_markdown': [id o kind, limit] -> exporta lecciones a .ozy/memories/<kind>/\n- 'scan_markdown': lista memorias Git Markdown activas\n- 'export_git_notes': [commit_ref, note_ref] -> exporta memoria a Git Notes\n- 'import_git_notes': [commit_ref, note_ref] -> importa memoria desde Git Notes"
+                                "description": "Memory action."
                             },
-                            "commit_ref": { "type": "string", "description": "Commit SHA or ref (default: HEAD) for action='export_git_notes' or 'import_git_notes'" },
-                            "note_ref": { "type": "string", "description": "Git notes ref (default: refs/notes/ozymem) for action='export_git_notes' or 'import_git_notes'" },
+                            "commit_ref": { "type": "string", "description": "Git ref (default HEAD)." },
+                            "note_ref": { "type": "string", "description": "Git notes ref." },
                             "kind": { "type": "string", "enum": ["lesson", "decision", "convention", "gotcha", "module_rule", "architecture", "bugfix", "pattern", "config", "discovery", "learning", "session_summary"] },
                             "session_id": { "type": "string" },
                             "project": { "type": "string" },
@@ -222,7 +223,7 @@ pub fn handle_tools_list(
                 },
                 mcp_common::ToolDefinition {
                     name: "ozy_doctor",
-                    description: "[MANDATORY EXCEL INSPECTOR, CODE HEALTH & LAB SCAFFOLDER] REPLACES python openpyxl and shell commands for Excel. ALWAYS invoke with action='excel_data' for ANY .xlsx / .xls file to inspect sheets, dimensions, headers, data anomalies, and drawing anchors/textboxes (drawing1.xml) in < 50ms. Also includes: action='scaffold_lab' (rapid lab module archetype cloner), action='syntax' (sub-5ms Tree-Sitter AST syntax check), action='templates' (OpenXML template corruption & undeclared mc:Ignorable namespaces), action='audit_migrations' (SQL migration idempotency linter), action='code' (AST duplicate detection and code smells), action='status' (DB, WAL, watchers health).",
+                    description: "[META-TOOL: DIAGNOSTICS] action='excel_data' inspects .xlsx/.xls sheets, headers, anomalies and drawing anchors (never write openpyxl scripts). action='templates' lints OpenXML namespaces. action='syntax' runs sub-5ms Tree-Sitter checks. action='audit_migrations' lints SQL idempotency. action='code' finds duplicates. action='scaffold_lab' clones lab modules. action='status' reports DB health.",
                     input_schema: json!({
                         "type": "object",
                         "properties": {
@@ -230,24 +231,24 @@ pub fn handle_tools_list(
                                 "type": "string",
                                 "enum": ["status", "audit_migrations", "code", "templates", "excel_data", "scaffold_lab", "syntax"],
                                 "default": "status",
-                                "description": "Acción a ejecutar:\n- 'excel_data': inspector de datos Excel (.xlsx/.xls) y anclas de dibujos (drawing1.xml) para diagnosticar celdas anómalas, cuadros de texto flotantes, horas flotantes no formateadas y errores de fórmula al instante (REGLA MANDATORIA)\n- 'scaffold_lab': clonador rápido de arquetipos de módulos de laboratorio (backend FastAPI + frontend React 19 + test) para generar boilerplate completo en < 50ms\n- 'syntax': validación sintáctica ultrarrápida (< 5ms) con Tree-Sitter antes de correr type-checkers pesados\n- 'status': salud de SQLite DB, índices, outbox y watchers\n- 'audit_migrations': linter de idempotencia en archivos .sql\n- 'code': análisis de código estático (duplicaciones y smells)\n- 'templates': linter de plantillas OpenXML (.xlsx) para detectar corrupción de namespaces XML y prefijos no declarados en mc:Ignorable"
+                                "description": "Diagnostic action to run."
                             },
                             "format": { "type": "string", "enum": ["text", "json"], "default": "text" },
-                            "include_projects": { "type": "boolean", "default": true },
-                            "migrations_path": { "type": "string", "description": "Optional directory to scan for .sql files for action='audit_migrations' (default: project root)" },
-                            "path": { "type": "string", "description": "Optional file or directory path (.xlsx for templates/excel_data, or directory for scan)" },
-                            "file_path": { "type": "string", "description": "Alias of path or file to check syntax for action='syntax'" },
-                            "scope": { "type": "string", "description": "Optional file or directory scope for action='code'" },
-                            "source_module": { "type": "string", "description": "Brother lab module to clone from (e.g. 'carga_puntual', 'ge_fino', 'ge_solidos') for action='scaffold_lab'" },
-                            "target_module": { "type": "string", "description": "New lab module name to create (e.g. 'ge_solidos', 'corte_directo') for action='scaffold_lab'" },
-                            "module_code": { "type": "string", "description": "Optional lab test code (e.g. 'SU32', 'AG32') for action='scaffold_lab'" },
-                            "module_title": { "type": "string", "description": "Optional lab test title (e.g. 'Gravedad Específica de Sólidos ASTM D854') for action='scaffold_lab'" },
-                            "dry_run": { "type": "boolean", "default": false, "description": "Preview files without writing to disk for action='scaffold_lab'" },
-                            "force": { "type": "boolean", "default": false, "description": "Overwrite existing files if already present for action='scaffold_lab'" },
-                            "min_duplicate_lines": { "type": "integer", "default": 6, "description": "Min duplicate lines threshold for action='code'" },
-                            "max_findings": { "type": "integer", "default": 20, "description": "Max findings to return for action='code'" },
-                            "max_rows": { "type": "integer", "default": 10, "description": "Max sample rows to preview for action='excel_data'" },
-                            "max_text_len": { "type": "integer", "default": 50, "description": "Length threshold to flag long strings for action='excel_data'" }
+                            "path": { "type": "string", "description": "File, directory or .xlsx target." },
+                            "file_path": { "type": "string", "description": "Alias of path." },
+                            "migrations_path": { "type": "string", "description": "Directory of .sql files." },
+                            "scope": { "type": "string" },
+                            "source_module": { "type": "string" },
+                            "target_module": { "type": "string" },
+                            "module_code": { "type": "string" },
+                            "module_title": { "type": "string" },
+                            "dry_run": { "type": "boolean", "default": false },
+                            "force": { "type": "boolean", "default": false },
+                            "auto_fix": { "type": "boolean", "default": false, "description": "Repair OpenXML namespaces." },
+                            "min_duplicate_lines": { "type": "integer", "default": 6 },
+                            "max_findings": { "type": "integer", "default": 20 },
+                            "max_rows": { "type": "integer", "default": 10 },
+                            "max_text_len": { "type": "integer", "default": 50 }
                         },
                         "additionalProperties": false
                     }),
@@ -1266,17 +1267,17 @@ pub fn handle_tools_list(
                         "properties": {
                             "blob_id": {
                                 "type": "string",
-                                "description": "Short hash, URI (ozymem://blob/<hash>), or filename (.ozymem/blobs/<hash>.txt)"
+                                "description": "Blob hash, ozymem://blob/<hash> URI, or .txt filename."
                             },
                             "offset": {
                                 "type": "integer",
                                 "default": 0,
-                                "description": "Zero-indexed line offset to start reading from"
+                                "description": "Line offset."
                             },
                             "limit": {
                                 "type": "integer",
                                 "default": 200,
-                                "description": "Maximum number of lines to return (default 200)"
+                                "description": "Max lines."
                             }
                         },
                         "required": ["blob_id"],
@@ -1367,31 +1368,45 @@ pub fn handle_tools_list(
                 .unwrap_or(false);
             let expose_all = expose_all_env || show_all_param;
             const CANONICAL_WORKFLOW_TOOLS: &[&str] = &[
-                "ozy_refactor",
                 "ozy_explore",
-                "ozy_simulate",
-                "ozy_apply",
+                "ozy_refactor",
+                "ozy_plan",
+                "ozy_doctor",
                 "ozy_memory",
                 "ozy_read_blob",
             ];
-            let visible_tools: Vec<_> = if show_legacy {
-                tools
+            let (visible_tools, mode): (Vec<_>, &str) = if show_legacy {
+                (tools, "legacy")
             } else if expose_all {
-                tools
-                    .into_iter()
-                    .filter(|tool| tool.name.starts_with("ozy_"))
-                    .collect()
+                (
+                    tools
+                        .into_iter()
+                        .filter(|tool| tool.name.starts_with("ozy_"))
+                        .collect(),
+                    "all_ozy",
+                )
             } else if minimal_mode {
-                tools
-                    .into_iter()
-                    .filter(|tool| matches!(tool.name, "ozy_refactor" | "ozy_explore" | "ozy_memory" | "ozy_read_blob"))
-                    .collect()
+                (
+                    tools
+                        .into_iter()
+                        .filter(|tool| {
+                            matches!(
+                                tool.name,
+                                "ozy_refactor" | "ozy_explore" | "ozy_memory" | "ozy_read_blob"
+                            )
+                        })
+                        .collect(),
+                    "minimal",
+                )
             } else {
-                // Default: Canonical Workflow Suite (6 tools, 77.8% context reduction)
-                tools
-                    .into_iter()
-                    .filter(|tool| CANONICAL_WORKFLOW_TOOLS.contains(&tool.name))
-                    .collect()
+                // Default: canonical workflow suite (6 meta-tools, consolidated).
+                (
+                    tools
+                        .into_iter()
+                        .filter(|tool| CANONICAL_WORKFLOW_TOOLS.contains(&tool.name))
+                        .collect(),
+                    "canonical",
+                )
             };
             let total = visible_tools.len();
             let tools_slice: Vec<_> = visible_tools
@@ -1409,5 +1424,58 @@ pub fn handle_tools_list(
                 },
             })?;
             mark_legacy_tools_deprecated(&mut result_value);
+
+            // Fixed per-turn schema cost measurement (Pareto pillar 2).
+            let schema_chars = serde_json::to_string(&result_value)
+                .map(|s| s.len())
+                .unwrap_or(0);
+            crate::telemetry::record_schema_snapshot(None, mode, total, schema_chars);
+
             Ok(Some(ok_response(id, result_value)))
+}
+
+#[cfg(test)]
+mod schema_budget_tests {
+    use super::*;
+
+    fn canonical_tools() -> Vec<Value> {
+        std::env::set_var("OZYMEM_DISABLE_TELEMETRY", "1");
+        let request = mcp_common::JsonRpcRequest {
+            jsonrpc: "2.0".to_string(),
+            id: Some(json!(1)),
+            method: "tools/list".to_string(),
+            params: None,
+        };
+        let response = handle_tools_list(json!(1), &request).unwrap().unwrap();
+        response
+            .result
+            .as_ref()
+            .unwrap()["tools"]
+            .as_array()
+            .unwrap()
+            .clone()
+    }
+
+    #[test]
+    fn canonical_schema_stays_within_fixed_token_budget() {
+        let tools = canonical_tools();
+        assert_eq!(tools.len(), 6);
+        let mut total = 0usize;
+        for tool in &tools {
+            let len = serde_json::to_string(tool).unwrap().len();
+            total += len;
+            eprintln!(
+                "SCHEMA {} = {} chars (~{} tok)",
+                tool["name"].as_str().unwrap_or("?"),
+                len,
+                len / 4
+            );
+        }
+        eprintln!("SCHEMA TOTAL = {total} chars (~{} tok)", total / 4);
+        assert!(
+            total < 6_500,
+            "canonical schema too large: {total} chars (~{} tokens)",
+            total / 4
+        );
+    }
 }

@@ -205,6 +205,52 @@ pub fn build_impact_mermaid(impacts: &[ImpactEntry], file_path: &str) -> String 
     out
 }
 
+/// Longest directory prefix shared by every path, so blast-radius output does
+/// not repeat `C:/Users/.../project/` on each line.
+fn common_dir_prefix(paths: &[String]) -> Vec<String> {
+    let split: Vec<Vec<String>> = paths
+        .iter()
+        .map(|p| {
+            p.replace('\\', "/")
+                .split('/')
+                .filter(|s| !s.is_empty())
+                .map(|s| s.to_string())
+                .collect()
+        })
+        .collect();
+    let Some(first) = split.first() else {
+        return Vec::new();
+    };
+    let mut len = first.len().saturating_sub(1);
+    for parts in split.iter().skip(1) {
+        let mut i = 0;
+        while i < len && i < parts.len().saturating_sub(1) && parts[i] == first[i] {
+            i += 1;
+        }
+        len = i;
+    }
+    first.iter().take(len).cloned().collect()
+}
+
+fn shorten_path(path: &str, prefix: &[String]) -> String {
+    let normalized = path.replace('\\', "/");
+    let parts: Vec<&str> = normalized.split('/').filter(|s| !s.is_empty()).collect();
+    if prefix.len() <= parts.len()
+        && parts
+            .iter()
+            .take(prefix.len())
+            .zip(prefix.iter())
+            .all(|(a, b)| a == b)
+    {
+        parts[prefix.len()..].join("/")
+    } else {
+        normalized
+    }
+}
+
+/// Compact blast-radius report: one line per dependency depth, breaking first.
+/// The Mermaid diagram is no longer injected automatically; request it explicitly
+/// with `ozy_graph(action="impact_mermaid")`.
 pub(crate) fn format_impact(impacts: &[ImpactEntry], file_path: &str) -> String {
     let risk_tier = if impacts.len() > 5 {
         "[ALERT: HIGH_BLAST_RADIUS]"
@@ -220,92 +266,95 @@ pub(crate) fn format_impact(impacts: &[ImpactEntry], file_path: &str) -> String 
         return format!("{risk_tier} No impact found for {file_path}");
     }
 
+    let mut all_paths = Vec::with_capacity(impacts.len() + 1);
+    all_paths.push(file_path.to_string());
+    all_paths.extend(impacts.iter().map(|e| e.file_path.clone()));
+    let prefix = common_dir_prefix(&all_paths);
+    let target = shorten_path(file_path, &prefix);
+
     let mut domains = std::collections::BTreeSet::new();
-    domains.insert(extract_domain_from_path(file_path));
+    domains.insert(extract_domain_from_path(&target));
     for entry in impacts {
-        domains.insert(extract_domain_from_path(&entry.file_path));
+        domains.insert(extract_domain_from_path(&shorten_path(&entry.file_path, &prefix)));
     }
     let domain_list: Vec<_> = domains.into_iter().collect();
     let is_cross_domain = domain_list.len() > 1;
+    let risk = if impacts.len() > 5 {
+        "HIGH"
+    } else if impacts.len() >= 3 {
+        "MEDIUM"
+    } else {
+        "LOW"
+    };
 
-    let mut text = format!("{risk_tier} Impact analysis for {file_path}:\n");
+    let mut text = format!("{risk_tier} Blast radius for {target}\n");
     text.push_str(&format!(
-        "Risk Level: {} | Total Files: {} | Domains: [{}] ({})\n",
-        if impacts.len() > 5 { "HIGH" } else if impacts.len() >= 3 { "MEDIUM" } else { "LOW" },
+        "Risk: {risk} | {} files | Domains: [{}] ({})\n",
         impacts.len(),
         domain_list.join(", "),
-        if is_cross_domain { "CROSS-DOMAIN COUPLING" } else { "ISOLATED DOMAIN" }
+        if is_cross_domain {
+            "CROSS-DOMAIN COUPLING"
+        } else {
+            "ISOLATED DOMAIN"
+        }
     ));
 
-    let mut current_depth = 0u32;
     let mut breaking = 0usize;
     let mut warnings = 0usize;
     let mut infos = 0usize;
-
+    let mut total_funcs: i64 = 0;
+    let mut total_lessons: i64 = 0;
     for entry in impacts {
-        if entry.depth != current_depth {
-            current_depth = entry.depth;
-            text.push_str(&format!("\n  Depth {}:\n", current_depth));
+        match entry.severity.as_str() {
+            "breaking" => breaking += 1,
+            "warning" => warnings += 1,
+            _ => infos += 1,
         }
-        let sev_tag = match entry.severity.as_str() {
-            "breaking" => {
-                breaking += 1;
-                "[BREAKING]"
-            }
-            "warning" => {
-                warnings += 1;
-                "[WARN]"
-            }
-            _ => {
-                infos += 1;
-                "[INFO]"
-            }
-        };
-        text.push_str(&format!(
-            "    {:>10} {} (L{}-L{}) [{} | {} funcs, {} lessons]\n",
-            sev_tag,
-            entry.file_path,
-            entry.start_line,
-            entry.end_line,
-            entry.language,
-            entry.function_count,
-            entry.lesson_count
-        ));
-
-        // Reason and suggestion
-        text.push_str(&format!("           ├── reason: {}\n", entry.reason));
-        text.push_str(&format!(
-            "           └── suggestion: {}\n",
-            entry.suggestion
-        ));
-
-        // Show key functions if available
-        if !entry.functions.is_empty() {
-            for f in &entry.functions {
-                text.push_str(&format!("                ├── {}\n", f));
-            }
-        }
+        total_funcs += entry.function_count;
+        total_lessons += entry.lesson_count;
     }
 
-    let total_funcs: i64 = impacts.iter().map(|e| e.function_count).sum();
-    let total_lessons: i64 = impacts.iter().map(|e| e.lesson_count).sum();
-    text.push_str(&format!(
-        "\nTotal: {} files affected, {} functions, {} lessons registered\n",
-        impacts.len(),
-        total_funcs,
-        total_lessons
-    ));
+    let mut by_depth: std::collections::BTreeMap<u32, Vec<&ImpactEntry>> =
+        std::collections::BTreeMap::new();
+    for entry in impacts {
+        by_depth.entry(entry.depth).or_default().push(entry);
+    }
 
-    // Summary bar
-    text.push_str(&format!(
-        "Severity: {} [BREAKING] | {} [WARN] | {} [INFO]\n",
-        breaking, warnings, infos
-    ));
+    for (depth, mut entries) in by_depth {
+        entries.sort_by_key(|e| match e.severity.as_str() {
+            "breaking" => 0u8,
+            "warning" => 1u8,
+            _ => 2u8,
+        });
+        let cap = if depth <= 1 { 10 } else { 6 };
+        let shown = entries.len().min(cap);
+        let mut line = format!("D{depth} ({}):", entries.len());
+        for entry in entries.iter().take(shown) {
+            let tag = match entry.severity.as_str() {
+                "breaking" => "[BREAKING]",
+                "warning" => "[WARN]",
+                _ => "[INFO]",
+            };
+            let rel = shorten_path(&entry.file_path, &prefix);
+            if entry.function_count > 0 {
+                line.push_str(&format!(" {tag} {rel} ({}f) |", entry.function_count));
+            } else {
+                line.push_str(&format!(" {tag} {rel} |"));
+            }
+        }
+        if entries.len() > shown {
+            line.push_str(&format!(" (+{} more)", entries.len() - shown));
+        } else {
+            line.pop();
+            line.pop();
+        }
+        text.push_str(&line);
+        text.push('\n');
+    }
 
-    // Mermaid dependency diagram
-    text.push_str("\n```mermaid\n");
-    text.push_str(&build_impact_mermaid(impacts, file_path));
-    text.push_str("```\n");
+    text.push_str(&format!(
+        "Severity: {breaking} breaking, {warnings} warn, {infos} info | {total_funcs} functions, {total_lessons} lessons\n"
+    ));
 
     text
 }
@@ -433,6 +482,7 @@ pub(crate) async fn build_ozy_task_context(
     backend: &GraphBackend,
     query: &str,
     max_tokens: usize,
+    verbose_requested: bool,
 ) -> anyhow::Result<String> {
     let lessons: Vec<_> = backend
         .search_lessons(query, None, 20)
@@ -440,6 +490,24 @@ pub(crate) async fn build_ozy_task_context(
         .into_iter()
         .filter(|l| l.stale == 0)
         .collect();
+    let verbose = verbose_requested
+        || std::env::var("OZYMEM_VERBOSE_CONTEXT")
+            .map(|v| matches!(v.as_str(), "1" | "true" | "TRUE" | "yes" | "YES"))
+            .unwrap_or(false);
+    let project_root = backend.project_path();
+    let relativize = |p: &str| -> String {
+        let normalized = p.replace('\\', "/");
+        match project_root.as_deref() {
+            Some(root) => {
+                let norm_root = root.replace('\\', "/");
+                normalized
+                    .strip_prefix(norm_root.trim_end_matches('/'))
+                    .map(|s| s.trim_start_matches('/').to_string())
+                    .unwrap_or(normalized)
+            }
+            None => normalized,
+        }
+    };
     let mut ast_symbols: Vec<ozymem_core::StoredFunction> = Vec::new();
     let mut matched_files: Vec<String> = Vec::new();
     let mut body = format!("[Ozy Context for \"{query}\"]\n");
@@ -536,7 +604,7 @@ pub(crate) async fn build_ozy_task_context(
             if !files_found.is_empty() {
                 body.push_str("[Matching Repository Files / Modules]\n");
                 for (i, f) in files_found.iter().enumerate() {
-                    body.push_str(&format!("{}. {}\n", i + 1, f));
+                    body.push_str(&format!("{}. {}\n", i + 1, relativize(f)));
                 }
                 body.push('\n');
                 matched_files = files_found;
@@ -544,6 +612,13 @@ pub(crate) async fn build_ozy_task_context(
             if !syms.is_empty() {
                 body.push_str("[AST Symbols matching query]\n");
                 for (i, s) in syms.iter().take(10).enumerate() {
+                    let strategy = match project_root.as_deref() {
+                        Some(root) => s
+                            .strategy
+                            .replace('\\', "/")
+                            .replace(&root.replace('\\', "/"), ""),
+                        None => s.strategy.replace('\\', "/"),
+                    };
                     body.push_str(&format!(
                         "{}. {} [{}] L{}-L{} ({})\n",
                         i + 1,
@@ -551,7 +626,7 @@ pub(crate) async fn build_ozy_task_context(
                         s.kind,
                         s.start_line,
                         s.end_line,
-                        s.strategy
+                        strategy
                     ));
                 }
                 ast_symbols = syms;
@@ -600,137 +675,146 @@ pub(crate) async fn build_ozy_task_context(
     };
     files.sort();
 
-    // 1. Inyección de Contratos Engram Deterministas (Prefill Steering para Prompt Cache Hit)
-    let mut engram_block = String::new();
-    for fp in files.iter().take(5) {
-        if let Ok(Some(ctx)) = backend.get_file_context(fp).await {
-            for c in &ctx.engram_contracts {
-                engram_block.push_str(&format_engram_contract(c));
-                engram_block.push('\n');
-            }
-        }
-    }
-    if !engram_block.is_empty() {
-        body.push_str("\n[ENGRAM_CACHE: Deterministic Symbol Contracts]\n");
-        body.push_str(&engram_block);
-        body.push('\n');
-    }
-
-    // 2. Inyección de Pre-fetching Especulativo (Speculative Context Decoding de vecinos)
-    let mut speculative_block = String::new();
-    let mut seen_speculative = std::collections::HashSet::new();
-    for fp in files.iter().take(3) {
-        let speculative = backend.get_speculative_engrams(fp, 3);
-        for c in speculative {
-            if seen_speculative.insert(c.symbol_path.clone()) {
-                speculative_block.push_str(&format_engram_contract(&c));
-                speculative_block.push('\n');
-            }
-        }
-    }
-    if !speculative_block.is_empty() {
-        body.push_str("\n[SPECULATIVE_PREFETCH: Next Likely Contracts from Dependency Neighbors]\n");
-        body.push_str(&speculative_block);
-        body.push('\n');
-    }
-
-    // 3. Inyección de Topología de Grafo de Memoria (GraphRAG Multi-Hop Neighborhood)
-    let mut memory_graph_block = String::new();
-    let mut seen_graph_nodes = std::collections::HashSet::new();
-    for fp in files.iter().take(3) {
-        if let Ok(neighbors) = backend.get_memory_neighborhood(&ozymem_core::graph_backend::types::GraphEntityType::File, fp, 2) {
-            for n in neighbors {
-                if seen_graph_nodes.insert(format!("{}:{}", n.entity.entity_type, n.entity.id)) {
-                    memory_graph_block.push_str(&format!(
-                        "- [{}] {} (type: {}, depth: {}, weight: {:.2}, dir: {})\n",
-                        n.edge_type.to_string().to_uppercase(),
-                        n.entity.id,
-                        n.entity.entity_type,
-                        n.depth,
-                        n.effective_weight,
-                        n.direction
-                    ));
+    // Heavy optional blocks (engram cache, speculative prefetch, multi-hop memory
+    // graph) are opt-in. They used to run on every call and pushed the payload
+    // past the 4 000-char compaction threshold.
+    if verbose {
+        // 1. Deterministic engram contracts (prompt-cache prefill steering)
+        let mut engram_block = String::new();
+        for fp in files.iter().take(5) {
+            if let Ok(Some(ctx)) = backend.get_file_context(fp).await {
+                for c in &ctx.engram_contracts {
+                    engram_block.push_str(&format_engram_contract(c));
+                    engram_block.push('\n');
                 }
             }
         }
-    }
-    if !memory_graph_block.is_empty() {
-        body.push_str("\n[GRAPH_TOPOLOGY: Multi-Hop Memory & Component Neighborhood]\n");
-        body.push_str(&memory_graph_block);
-        body.push('\n');
+        if !engram_block.is_empty() {
+            body.push_str("\n[ENGRAM_CACHE: Deterministic Symbol Contracts]\n");
+            body.push_str(&engram_block);
+            body.push('\n');
+        }
+
+        // 2. Speculative prefetch from dependency neighbors
+        let mut speculative_block = String::new();
+        let mut seen_speculative = std::collections::HashSet::new();
+        for fp in files.iter().take(3) {
+            let speculative = backend.get_speculative_engrams(fp, 3);
+            for c in speculative {
+                if seen_speculative.insert(c.symbol_path.clone()) {
+                    speculative_block.push_str(&format_engram_contract(&c));
+                    speculative_block.push('\n');
+                }
+            }
+        }
+        if !speculative_block.is_empty() {
+            body.push_str("\n[SPECULATIVE_PREFETCH: Next Likely Contracts from Dependency Neighbors]\n");
+            body.push_str(&speculative_block);
+            body.push('\n');
+        }
+
+        // 3. Multi-hop memory graph neighborhood
+        let mut memory_graph_block = String::new();
+        let mut seen_graph_nodes = std::collections::HashSet::new();
+        for fp in files.iter().take(3) {
+            if let Ok(neighbors) = backend.get_memory_neighborhood(&ozymem_core::graph_backend::types::GraphEntityType::File, fp, 2) {
+                for n in neighbors {
+                    if seen_graph_nodes.insert(format!("{}:{}", n.entity.entity_type, n.entity.id)) {
+                        memory_graph_block.push_str(&format!(
+                            "- [{}] {} (type: {}, depth: {}, weight: {:.2}, dir: {})\n",
+                            n.edge_type.to_string().to_uppercase(),
+                            n.entity.id,
+                            n.entity.entity_type,
+                            n.depth,
+                            n.effective_weight,
+                            n.direction
+                        ));
+                    }
+                }
+            }
+        }
+        if !memory_graph_block.is_empty() {
+            body.push_str("\n[GRAPH_TOPOLOGY: Multi-Hop Memory & Component Neighborhood]\n");
+            body.push_str(&memory_graph_block);
+            body.push('\n');
+        }
     }
 
+    // Compact per-file graph summary (always on): counts plus the top 3 direct
+    // dependents, with project-relative paths.
     for fp in files.iter().take(5) {
         if body.len() / 4 >= max_tokens {
             body.push_str(&format!("\n... truncated at ~{max_tokens} tokens"));
             break;
         }
-        if let Ok(Some(ctx)) = backend.get_file_context(fp).await {
-            body.push_str(&format!(
-                "\n=== {fp} ===\nLanguage: {}\nFunctions: {}\n",
-                ctx.language,
-                ctx.functions.len()
-            ));
-        }
+        let rel = relativize(fp);
+        let language = backend
+            .get_file_context(fp)
+            .await
+            .ok()
+            .flatten()
+            .map(|ctx| ctx.language)
+            .unwrap_or_else(|| "unknown".to_string());
         if let Ok(neighbors) = backend.get_graph_neighbors(fp).await {
             body.push_str(&format!(
-                "Graph Topology -> Dependents (Blast Radius): {} | Dependencies: {}\n",
+                "=== {rel} ({language}) === dependents: {} | dependencies: {}\n",
                 neighbors.incoming.len(),
                 neighbors.outgoing.len()
             ));
-            for dep in neighbors.incoming.iter().take(4) {
-                body.push_str(&format!("  ← {dep}\n"));
+            for dep in neighbors.incoming.iter().take(3) {
+                body.push_str(&format!("  <- {}\n", relativize(dep)));
             }
-            if neighbors.incoming.len() > 4 {
-                body.push_str(&format!("  ... +{} more incoming\n", neighbors.incoming.len() - 4));
+            if neighbors.incoming.len() > 3 {
+                body.push_str(&format!("  ... +{} more dependents\n", neighbors.incoming.len() - 3));
             }
-            for dep in neighbors.outgoing.iter().take(3) {
-                body.push_str(&format!("  → {dep}\n"));
-            }
+        } else {
+            body.push_str(&format!("=== {rel} ({language}) ===\n"));
         }
     }
 
-    // 4. Cascade Pipeline: Blast Radius & Topological Sequence preview
-    if !files.is_empty() {
-        body.push_str("\n[CASCADE_PIPELINE: Context -> Graph -> Blast Radius -> Plan]\n");
-        let mut leaf_contracts = Vec::new();
-        let mut domain_services = Vec::new();
-        let mut entrypoints = Vec::new();
-        let mut ui_components = Vec::new();
+    if verbose {
+        // 4. Cascade pipeline: blast radius & topological sequence preview
+        if !files.is_empty() {
+            body.push_str("\n[CASCADE_PIPELINE: Context -> Graph -> Blast Radius -> Plan]\n");
+            let mut leaf_contracts = Vec::new();
+            let mut domain_services = Vec::new();
+            let mut entrypoints = Vec::new();
+            let mut ui_components = Vec::new();
 
-        for fp in &files {
-            let lower = fp.to_lowercase();
-            if lower.contains("schema") || lower.contains("model") || lower.contains("type") || lower.contains("util") || lower.contains("constant") {
-                leaf_contracts.push(fp.as_str());
-            } else if lower.contains("service") || lower.contains("excel") || lower.contains("calculator") || lower.contains("engine") || lower.contains("core") {
-                domain_services.push(fp.as_str());
-            } else if lower.contains("router") || lower.contains("controller") || lower.contains("api") || lower.contains("endpoint") {
-                entrypoints.push(fp.as_str());
-            } else {
-                ui_components.push(fp.as_str());
+            for fp in &files {
+                let lower = fp.to_lowercase();
+                if lower.contains("schema") || lower.contains("model") || lower.contains("type") || lower.contains("util") || lower.contains("constant") {
+                    leaf_contracts.push(fp.as_str());
+                } else if lower.contains("service") || lower.contains("excel") || lower.contains("calculator") || lower.contains("engine") || lower.contains("core") {
+                    domain_services.push(fp.as_str());
+                } else if lower.contains("router") || lower.contains("controller") || lower.contains("api") || lower.contains("endpoint") {
+                    entrypoints.push(fp.as_str());
+                } else {
+                    ui_components.push(fp.as_str());
+                }
             }
+
+            let mut step = 1;
+            if !leaf_contracts.is_empty() {
+                body.push_str(&format!("{step}. [FASE 1: Leaf Contracts & Tipos]: {}\n", leaf_contracts.join(", ")));
+                step += 1;
+            }
+            if !domain_services.is_empty() {
+                body.push_str(&format!("{step}. [FASE 2: Domain Services & Business Logic]: {}\n", domain_services.join(", ")));
+                step += 1;
+            }
+            if !entrypoints.is_empty() {
+                body.push_str(&format!("{step}. [FASE 3: Routers & API Endpoints]: {}\n", entrypoints.join(", ")));
+                step += 1;
+            }
+            if !ui_components.is_empty() {
+                body.push_str(&format!("{step}. [FASE 4: UI Components & Consumers]: {}\n", ui_components.join(", ")));
+            }
+            body.push_str("-> Recomendación: Ejecuta 'ozy_plan(goal=\"...\")' para expandir la simulación MCTS o implementa en este orden topológico estricto.\n");
         }
 
-        let mut step = 1;
-        if !leaf_contracts.is_empty() {
-            body.push_str(&format!("{step}. [FASE 1: Leaf Contracts & Tipos]: {}\n", leaf_contracts.join(", ")));
-            step += 1;
-        }
-        if !domain_services.is_empty() {
-            body.push_str(&format!("{step}. [FASE 2: Domain Services & Business Logic]: {}\n", domain_services.join(", ")));
-            step += 1;
-        }
-        if !entrypoints.is_empty() {
-            body.push_str(&format!("{step}. [FASE 3: Routers & API Endpoints]: {}\n", entrypoints.join(", ")));
-            step += 1;
-        }
-        if !ui_components.is_empty() {
-            body.push_str(&format!("{step}. [FASE 4: UI Components & Consumers]: {}\n", ui_components.join(", ")));
-        }
-        body.push_str("-> Recomendación: Ejecuta 'ozy_plan(goal=\"...\")' para expandir la simulación MCTS o implementa en este orden topológico estricto.\n");
+        inject_dream_insights_if_available(&mut body, project_root.as_deref());
     }
-
-    inject_dream_insights_if_available(&mut body, backend.project_path().as_deref());
 
     Ok(body)
 }
@@ -1098,12 +1182,12 @@ pub fn format_simulation_result(sim: &ozymem_core::graph_backend::types::Simulat
     );
 
     out.push_str("[CONTRACT ANALYSIS]\n");
-    out.push_str(&format!("  • Arity Changed: {}\n", sim.arity_changed));
-    out.push_str(&format!("  • Required Parameters: {} -> {}\n", sim.old_required_param_count, sim.new_required_param_count));
-    out.push_str(&format!("  • Total Parameters: {} -> {}\n", sim.old_param_count, sim.new_param_count));
-    out.push_str(&format!("  • Async Converted: {}\n", sim.async_changed));
-    out.push_str(&format!("  • Impacted Callers Inspected: {}\n", sim.impacted_callers_count));
-    out.push_str(&format!("  • Breaks Callers: {}\n\n", sim.breaks_dependents));
+    out.push_str(&format!("  - Arity Changed: {}\n", sim.arity_changed));
+    out.push_str(&format!("  - Required Parameters: {} -> {}\n", sim.old_required_param_count, sim.new_required_param_count));
+    out.push_str(&format!("  - Total Parameters: {} -> {}\n", sim.old_param_count, sim.new_param_count));
+    out.push_str(&format!("  - Async Converted: {}\n", sim.async_changed));
+    out.push_str(&format!("  - Impacted Callers Inspected: {}\n", sim.impacted_callers_count));
+    out.push_str(&format!("  - Breaks Callers: {}\n\n", sim.breaks_dependents));
 
     out.push_str(&format!("[DETECTED BREAKAGES] ({})\n", sim.breakages.len()));
     if sim.breakages.is_empty() {
@@ -1128,16 +1212,17 @@ pub fn format_simulation_result(sim: &ozymem_core::graph_backend::types::Simulat
 /// Persists the raw payload to `.ozymem/blobs/<short_hash>.txt` and replaces the text
 /// with a summarized preview (head 40 lines, tail 10 lines) and an `ozymem://blob/<hash>` pointer.
 /// Resolves the context preservation threshold in characters.
-/// Defaults to 14,000 (~3,500 tokens), configurable via `OZYMEM_COMPACT_THRESHOLD_CHARS`.
+/// Defaults to 4,000 (~1,000 tokens), configurable via `OZYMEM_COMPACT_THRESHOLD_CHARS`.
 pub fn get_compact_threshold() -> usize {
     std::env::var("OZYMEM_COMPACT_THRESHOLD_CHARS")
         .ok()
         .and_then(|v| v.parse().ok())
-        .unwrap_or(14_000)
+        .unwrap_or(4_000)
 }
 
 /// Compact tool outputs exceeding token budget to preserve the orchestrator context window.
 fn compact_single_text(text: &str, project_path: Option<&str>) -> String {
+    crate::telemetry::note_raw_output(text.len());
     let mut hasher = Sha256::new();
     hasher.update(text.as_bytes());
     let full_hash = format!("{:x}", hasher.finalize());
@@ -1377,6 +1462,55 @@ mod tests {
 
         compact_json_value(&mut val, None);
         assert_eq!(val["content"][0]["text"].as_str().unwrap(), small_text);
+    }
+
+    fn impact_entry(path: &str, depth: u32, severity: &str) -> ImpactEntry {
+        ImpactEntry {
+            file_path: path.to_string(),
+            depth,
+            function_count: 2,
+            lesson_count: 1,
+            language: "python".to_string(),
+            severity: severity.to_string(),
+            functions: vec!["do_work".to_string(), "helper".to_string()],
+            start_line: 1,
+            end_line: 40,
+            reason: "imports the target module".to_string(),
+            suggestion: "review callers before changing the signature".to_string(),
+        }
+    }
+
+    #[test]
+    fn test_format_impact_is_compact_and_keeps_verdict_visible() {
+        let mut impacts = Vec::new();
+        for i in 0..24 {
+            let depth = if i < 12 { 1 } else { 2 };
+            impacts.push(impact_entry(
+                &format!("C:/proj/backend/app/modules/mod{i}/service.py"),
+                depth,
+                if i % 3 == 0 { "breaking" } else { "warning" },
+            ));
+        }
+
+        let text = format_impact(&impacts, "C:/proj/backend/app/core/models.py");
+
+        assert!(!text.contains("```mermaid"), "mermaid must not be injected");
+        assert!(!text.contains("reason:"), "per-file reasons must be dropped");
+        assert!(!text.contains("C:/proj/backend/app/"), "paths must be relativized");
+        assert!(text.contains("D1 ("), "depth 1 section must be present");
+        assert!(text.contains("[BREAKING]"), "breaking entries must be tagged");
+        assert!(
+            text.len() < 1_400,
+            "compact blast radius must stay small, got {} chars",
+            text.len()
+        );
+    }
+
+    #[test]
+    fn test_format_impact_zero_radius_is_single_line() {
+        let text = format_impact(&[], "src/app.ts");
+        assert!(text.contains("[INFO: ZERO_BLAST_RADIUS]"));
+        assert!(text.lines().count() == 1);
     }
 }
 
