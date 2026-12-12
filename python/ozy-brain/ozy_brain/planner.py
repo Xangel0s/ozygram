@@ -6,6 +6,7 @@ from collections import defaultdict, deque
 
 from pathlib import Path
 
+import os
 import re
 
 import time
@@ -60,6 +61,10 @@ def _compute_blast_radius(
 
     graph_context: dict[str, Any] | list[dict[str, Any]] | None = None,
 
+    db_path: str | None = None,
+
+    project_root: str | None = None,
+
 ) -> dict[str, Any]:
 
     """Calculates the ripple effect and blast radius of modifying the candidate files."""
@@ -98,35 +103,45 @@ def _compute_blast_radius(
 
 
 
-    # Enrich with PostgreSQL L3 Recursive CTE Blast Radius if available
+    # Enrich with PostgreSQL L3 Recursive CTE Blast Radius only when explicitly configured (OZY_PG_DSN)
 
-    try:
+    if os.getenv("OZY_PG_DSN"):
 
-        from ozy_brain.scanner.tri_hybrid_orchestrator import TriHybridMemoryOrchestrator
+        try:
 
-        orch = TriHybridMemoryOrchestrator()
+            from ozy_brain.scanner.tri_hybrid_orchestrator import TriHybridMemoryOrchestrator
 
-        for cf in candidate_files[:5]:
+            orch = TriHybridMemoryOrchestrator(sqlite_path=db_path)
 
-            l3_hits = orch.query_reverse_blast_radius(cf, max_depth=3)
+            norm_root = project_root.replace("\\", "/").lower() if project_root else None
 
-            for hit in l3_hits:
+            for cf in candidate_files[:5]:
 
-                src = hit.get("source_file")
+                l3_hits = orch.query_reverse_blast_radius(cf, max_depth=3)
 
-                if src:
+                for hit in l3_hits:
 
-                    impacted_nodes.add(src)
+                    src = hit.get("source_file")
 
-                    if hit.get("depth", 1) > 2:
+                    if src:
 
-                        high_severity_files.append(src)
+                        if norm_root and (":" in src[:3] or src.startswith("/")):
 
-        orch.close()
+                            if not src.replace("\\", "/").lower().startswith(norm_root):
 
-    except Exception:
+                                continue
 
-        pass
+                        impacted_nodes.add(src)
+
+                        if hit.get("depth", 1) > 2:
+
+                            high_severity_files.append(src)
+
+            orch.close()
+
+        except Exception:
+
+            pass
 
 
 
@@ -528,7 +543,12 @@ def _structured_plan(payload: dict[str, Any], autonomy: str = "advisory") -> dic
 
 
 
-    blast_radius = _compute_blast_radius(cand_files, impact_data)
+    blast_radius = _compute_blast_radius(
+        cand_files,
+        impact_data,
+        db_path=payload.get("db_path"),
+        project_root=payload.get("project_root"),
+    )
 
     topological_sequence = _topological_refactor_order(cand_files, dependencies, score_map)
 
@@ -610,13 +630,13 @@ def _structured_plan(payload: dict[str, Any], autonomy: str = "advisory") -> dic
 
         # Synaptic Tagging & Capture (STC) & Tri-Hybrid Persistence for High-Reward Branches
 
-        if opt_res.best_action and opt_res.best_score >= 0.85:
+        if opt_res.best_action and opt_res.best_score >= 0.85 and os.getenv("OZY_PG_DSN"):
 
             try:
 
                 from ozy_brain.scanner.tri_hybrid_orchestrator import TriHybridMemoryOrchestrator
 
-                orch = TriHybridMemoryOrchestrator()
+                orch = TriHybridMemoryOrchestrator(sqlite_path=payload.get("db_path"))
 
                 best_act = opt_res.best_action
 
@@ -802,7 +822,12 @@ def plan(payload: dict[str, Any]) -> BrainResponse:
 
 
 
-    blast_radius = _compute_blast_radius(cand_files, impact_data)
+    blast_radius = _compute_blast_radius(
+        cand_files,
+        impact_data,
+        db_path=payload.get("db_path"),
+        project_root=payload.get("project_root"),
+    )
 
     topological_sequence = _topological_refactor_order(cand_files, dependencies, score_map)
 

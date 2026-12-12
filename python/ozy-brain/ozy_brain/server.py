@@ -104,8 +104,14 @@ def _background_outbox_sweeper(interval_secs: float = 10.0) -> None:
     from ozy_brain.outbox_consumer import OutboxConsumer
     while True:
         try:
-            consumer = OutboxConsumer()
-            consumer.drain(limit=50)
+            db_path = os.getenv("OZYGRAM_OUTBOX_DB")
+            if not db_path:
+                proj_root = os.getenv("OZYGRAM_PROJECT_ROOT")
+                if proj_root:
+                    db_path = os.path.join(proj_root, ".ozymem", "memory.db")
+            if db_path and os.path.exists(db_path):
+                consumer = OutboxConsumer(db_path=db_path)
+                consumer.drain(limit=50)
         except Exception:
             pass
         time.sleep(interval_secs)

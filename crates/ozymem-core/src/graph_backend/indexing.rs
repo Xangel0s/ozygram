@@ -152,31 +152,27 @@ impl GraphBackend {
 
         let proj_root = Path::new(project_path);
 
-        // Pre-count total files for progress reporting
-        let total_file_count: u64 = walkdir::WalkDir::new(project_path)
-            .into_iter()
-            .filter_entry(|e| {
-                if e.depth() > 0 && is_noise_dir(e.path()) {
-                    return false;
+        // Load cached (path -> mtime) in one query for O(1) fast-skip of unchanged files
+        let existing_mtimes: HashMap<String, String> = {
+            let inner = self.inner.lock().unwrap();
+            let mut map = HashMap::new();
+            if let Ok(mut stmt) = inner
+                .sqlite
+                .prepare("SELECT path, mtime FROM files WHERE tenant_id = ?1")
+            {
+                if let Ok(rows) = stmt.query_map(params![self.tenant_id], |r| {
+                    Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+                }) {
+                    for (p, m) in rows.flatten() {
+                        map.insert(p, m);
+                    }
                 }
-                if has_ignores && path_matches_ignore(e.path(), &ignore_patterns, proj_root) {
-                    return false;
-                }
-                true
-            })
-            .filter_map(|e| e.ok())
-            .filter(|e| {
-                e.path().is_file()
-                    && !is_binary_file(e.path())
-                    && check_noise_or_huge_file_with_root(
-                        e.path(),
-                        DEFAULT_MAX_DELTA_FILE_BYTES,
-                        Some(proj_root),
-                    ) == NoiseFilterDecision::Process
-            })
-            .count() as u64;
+            }
+            map
+        };
 
         let mut file_count = 0i64;
+        let mut skipped_unchanged = 0u64;
         let mut skipped_noise = 0u64;
         let mut skipped_file_noise = 0u64;
         let mut skipped_ignore = 0u64;
@@ -184,10 +180,9 @@ impl GraphBackend {
         let mut skipped_read = 0u64;
         let mut skipped_parse = 0u64;
         let mut processed: u64 = 0;
-        {
-            let inner = self.inner.lock().unwrap();
-            let _ = inner.sqlite.execute_batch("BEGIN IMMEDIATE;");
-        }
+
+        // Single-pass WalkDir (eliminates redundant pre-count disk traversal)
+        let mut candidate_paths: Vec<std::path::PathBuf> = Vec::new();
         for entry in walkdir::WalkDir::new(project_path)
             .into_iter()
             .filter_entry(|e| {
@@ -208,10 +203,18 @@ impl GraphBackend {
             })
             .filter_map(|e| e.ok())
         {
-            let path = entry.path();
-            if !path.is_file() {
-                continue;
+            if entry.path().is_file() {
+                candidate_paths.push(entry.into_path());
             }
+        }
+        let total_file_count = candidate_paths.len() as u64;
+
+        {
+            let inner = self.inner.lock().unwrap();
+            let _ = inner.sqlite.execute_batch("BEGIN IMMEDIATE;");
+        }
+        for path_buf in candidate_paths {
+            let path = path_buf.as_path();
             let abs_path = {
                 let raw = crate::normalize_path(&path.to_string_lossy());
                 std::fs::canonicalize(path)
@@ -241,6 +244,16 @@ impl GraphBackend {
             }
             scanned_files.insert(abs_path.clone());
             let mtime = file_mtime(path).unwrap_or_default();
+
+            // Adaptive fast-skip: if non-empty mtime matches SQLite, skip disk read, Tree-Sitter parse, and writes
+            if !mtime.is_empty() && existing_mtimes.get(&abs_path).map(String::as_str) == Some(mtime.as_str()) {
+                skipped_unchanged += 1;
+                if let Some(cb) = progress {
+                    processed += 1;
+                    cb(processed, total_file_count);
+                }
+                continue;
+            }
 
             let source = match std::fs::read_to_string(path) {
                 Ok(s) => s,
@@ -453,7 +466,7 @@ impl GraphBackend {
         let inner = self.inner.lock().unwrap();
         let total_noise = skipped_noise + skipped_file_noise;
         eprintln!(
-            "[graph] scan complete: indexed={file_count}, noise_dirs={total_noise}, ignore_pat={skipped_ignore}, binary={skipped_binary}, read_err={skipped_read}, parse_err={skipped_parse}; graph: {} nodes, {} edges",
+            "[graph] scan complete: indexed={file_count}, unchanged={skipped_unchanged}, noise_dirs={total_noise}, ignore_pat={skipped_ignore}, binary={skipped_binary}, read_err={skipped_read}, parse_err={skipped_parse}; graph: {} nodes, {} edges",
             inner.graph.node_count(),
             inner.graph.edge_count()
         );

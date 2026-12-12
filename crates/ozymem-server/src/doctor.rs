@@ -1050,7 +1050,7 @@ pub(crate) async fn inspect_excel_data(
 
     let mut total_anomalies = 0usize;
 
-    for sheet_entry_name in &sheet_entries {
+    for sheet_entry_name in sheet_entries.iter().take(4) {
         let base_name = sheet_entry_name
             .trim_start_matches("xl/worksheets/")
             .split('/')
@@ -1212,10 +1212,8 @@ pub(crate) async fn inspect_excel_data(
                 ));
             }
 
-            // Anomaly 2: Unformatted float time (e.g. 0.41666666666666669 -> 10:00:00)
-            if (resolved_val.starts_with("0.") && resolved_val.len() >= 7)
-                || (resolved_val.starts_with('0') && resolved_val.contains('.') && resolved_val.len() >= 7)
-            {
+            // Anomaly 2: Unformatted float time (Excel raw serials have >=12 chars e.g. 0.41666666666666669)
+            if resolved_val.starts_with("0.") && resolved_val.len() >= 12 {
                 if let Ok(f) = resolved_val.parse::<f64>() {
                     if f > 0.0 && f < 1.0 {
                         let total_seconds = (f * 86400.0).round() as u64 % 86400;
@@ -1224,23 +1222,23 @@ pub(crate) async fn inspect_excel_data(
                         let s = total_seconds % 60;
                         let time_str = format!("{:02}:{:02}:{:02}", h, m, s);
                         anomalies.push(format!(
-                            "- [CRITICAL: UNFORMATTED_FLOAT_TIME] Celda {coord}: valor '{resolved_val}' (longitud: {} chars) equivale a hora '{time_str}'.\n  Alerta: Excede límites de columna VARCHAR(10) en PostgreSQL y causa DataError / StringDataRightTruncation.",
-                            resolved_val.len()
+                            "- [UNFORMATTED_FLOAT_TIME] Celda {coord}: '{resolved_val}' -> '{time_str}'."
                         ));
                     }
                 }
             }
 
             // Anomaly 3: String Length Overflow
-            if resolved_val.len() > max_text_len {
-                let preview = if resolved_val.len() > 60 {
-                    format!("{}...", &resolved_val[..57])
+            if resolved_val.chars().count() > max_text_len {
+                let preview = if resolved_val.chars().count() > 60 {
+                    let prefix: String = resolved_val.chars().take(57).collect();
+                    format!("{prefix}...")
                 } else {
                     resolved_val.clone()
                 };
                 anomalies.push(format!(
-                    "- [TEXT_LENGTH_OVERFLOW] Celda {coord}: longitud {} caracteres (> {}): '{preview}'",
-                    resolved_val.len(),
+                    "- [TEXT_LENGTH_OVERFLOW] Celda {coord}: {} chars (> {}): '{preview}'",
+                    resolved_val.chars().count(),
                     max_text_len
                 ));
             }
@@ -1282,11 +1280,11 @@ pub(crate) async fn inspect_excel_data(
             body.push_str("Sin anomalías críticas detectadas en esta hoja.\n\n");
         } else {
             body.push_str("### Anomalías Detectadas:\n");
-            for a in anomalies.iter().take(30) {
+            for a in anomalies.iter().take(12) {
                 body.push_str(&format!("{}\n", a));
             }
-            if anomalies.len() > 30 {
-                body.push_str(&format!("... y {} anomalías adicionales omitidas.\n", anomalies.len() - 30));
+            if anomalies.len() > 12 {
+                body.push_str(&format!("... y {} anomalías adicionales omitidas.\n", anomalies.len() - 12));
             }
             body.push('\n');
         }

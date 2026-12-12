@@ -77,25 +77,18 @@ pub async fn handle_refactor(
         .and_then(Value::as_str);
 
     let mut out = String::new();
-    let mode_str = if is_apply {
-        "DISK WRITE / APPLIED"
-    } else {
-        "100% COPY-ON-WRITE RAM-ONLY SIMULATION"
-    };
+    let mode_tag = if is_apply { "APPLIED" } else { "SIMULATE_RAM" };
 
     out.push_str(&format!(
-        "=== [OZY_REFACTOR: ONE-TURN ATOMIC REPORT] ===\n\
-         Target File: {}\n\
-         Resolved: {}\n\
-         Mode: {}\n\n",
-        file_path, resolved, mode_str
+        "[OZY_REFACTOR: {}] {} | Impact: {} file(s)\n",
+        mode_tag, resolved, impact_data.len()
     ));
+    if !impact_data.is_empty() {
+        out.push_str(&impact_str);
+        out.push('\n');
+    }
 
-    out.push_str("--- 1. TOPOLOGICAL BLAST RADIUS ---\n");
-    out.push_str(&impact_str);
-    out.push_str("\n\n");
-
-    // 2. Spec-Driven Development (SDD) Boundary Audit
+    // Spec-Driven Development (SDD) Boundary Audit (only emit details on breach)
     let ws_root = backend.project_path().unwrap_or_else(|| ".".to_string());
     let target_mod = ozymem_core::graph_backend::extract_module_id(&resolved, &ws_root);
     let mut external_dependents = Vec::new();
@@ -106,30 +99,18 @@ pub async fn handle_refactor(
         }
     }
 
-    out.push_str("--- 2. SPEC-DRIVEN DEVELOPMENT (SDD) BOUNDARY AUDIT ---\n");
-    if external_dependents.is_empty() {
+    if !external_dependents.is_empty() {
         out.push_str(&format!(
-            "Status: [VERIFIED]\n\
-             Target Module: {}\n\
-             Boundary Check: No external module boundaries breached. All {} dependent file(s) are internal to module or test runners.\n\n",
-            target_mod,
-            impact_data.len()
-        ));
-    } else {
-        out.push_str(&format!(
-            "Status: [SPEC_BOUNDARY_WARN]\n\
-             Target Module: {}\n\
-             Warning: Proposed change impacts {} file(s) outside the declared module boundary:\n",
+            "[SPEC_BOUNDARY_WARN] Module '{}' impacts {} external file(s):\n",
             target_mod,
             external_dependents.len()
         ));
-        for ext in external_dependents.iter().take(8) {
+        for ext in external_dependents.iter().take(6) {
             out.push_str(&format!("  - {}\n", ext));
         }
-        if external_dependents.len() > 8 {
-            out.push_str(&format!("  ... and {} more\n", external_dependents.len() - 8));
+        if external_dependents.len() > 6 {
+            out.push_str(&format!("  ... (+{} more)\n", external_dependents.len() - 6));
         }
-        out.push_str("Recommendation: Verify module contracts in SPEC-<module>.md before applying to disk.\n\n");
     }
 
     let mut has_error = false;
@@ -143,13 +124,9 @@ pub async fn handle_refactor(
             dry_run,
         )?;
 
-        out.push_str("--- 3. AST PATCH SIMULATION (IN-RAM) ---\n");
         if patch_res.success {
             out.push_str(&format!(
-                "Status: [SUCCESS]\n\
-                 Matched by: {}\n\
-                 Lines: {}-{} (Delta: {} lines)\n\n\
-                 Diff Preview:\n{}\n",
+                "Patch [SUCCESS] via {} (L{}-{}, delta {} lines)\nDiff:\n{}\n",
                 patch_res.matched_by,
                 patch_res.start_line,
                 patch_res.end_line,
@@ -160,16 +137,15 @@ pub async fn handle_refactor(
             if is_apply {
                 if let Some(ref patched_str) = patch_res.patched_content {
                     fs::write(&effective, patched_str)?;
-                    out.push_str("\n[DISK STATUS]: Applied and written to disk successfully.\n");
+                    out.push_str("[DISK: WRITTEN]\n");
                 }
             } else {
-                out.push_str("\n[DISK STATUS]: UNTOUCHED (Physical file preserved in pristine state).\n");
-                out.push_str("[VERDICT]: [SAFE_TO_APPLY] To persist to disk, re-run with action=\"apply\".\n");
+                out.push_str("[VERDICT: SAFE_TO_APPLY] Disk untouched; run action='apply' to write.\n");
             }
         } else {
             has_error = true;
             out.push_str(&format!(
-                "Status: [FAILED]\nError: {}\n",
+                "Patch [FAILED]: {}\n",
                 patch_res.error.as_deref().unwrap_or("Fuzzy AST target code not found in file")
             ));
         }

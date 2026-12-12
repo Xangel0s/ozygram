@@ -370,17 +370,31 @@ pub(crate) fn format_file_context_enriched(
         return format!("No indexed file found for {file_path}");
     };
 
+    let primary_strategy = context
+        .functions
+        .first()
+        .map(|f| f.strategy.as_str())
+        .unwrap_or("None");
+
     let mut output = format!(
-        "File: {}\nLanguage: {}\nFunctions: {}",
+        "File: {}\nLanguage: {}\nFunctions: {} ({})",
         context.file_path,
         context.language,
-        context.functions.len()
+        context.functions.len(),
+        primary_strategy
     );
 
-    for function in &context.functions {
+    let max_fns = 50usize;
+    for function in context.functions.iter().take(max_fns) {
         output.push_str(&format!(
-            "\n- {} [{}] lines {}-{} via {}",
-            function.name, function.kind, function.start_line, function.end_line, function.strategy
+            "\n- {} [{}] L{}-{}",
+            function.name, function.kind, function.start_line, function.end_line
+        ));
+    }
+    if context.functions.len() > max_fns {
+        output.push_str(&format!(
+            "\n... ({} more symbols omitted; use ozy_explore(action='view'|'symbol'))",
+            context.functions.len() - max_fns
         ));
     }
 

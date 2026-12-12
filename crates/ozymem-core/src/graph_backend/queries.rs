@@ -1503,20 +1503,56 @@ impl GraphBackend {
                 .with_context(|| format!("Failed to build literal matcher for '{query}'"))?
         };
 
+        let ignore_patterns = crate::graph_backend::helpers::load_ignore_patterns(&root_dir);
+        let has_ignores = !ignore_patterns.is_empty();
+
+        let truncate_utf8 = |s: &str, max_chars: usize| -> String {
+            if s.chars().count() > max_chars {
+                let end: String = s.chars().take(max_chars.saturating_sub(3)).collect();
+                format!("{end}...")
+            } else {
+                s.to_string()
+            }
+        };
+
         let mut matches = Vec::new();
+        let mut fallback_matches: Vec<LiteralMatch> = Vec::new();
         let mut estimated_tokens: usize = 0;
         let mut status = "success".to_string();
         let mut total_scanned = 0;
+
+        let stripped = if !is_regex {
+            query
+                .replace('\\', "")
+                .trim_matches(|c| c == '"' || c == '\'')
+                .trim()
+                .to_string()
+        } else {
+            String::new()
+        };
+        let stripped_lower = stripped.to_lowercase();
+        let fallback_tokens: Vec<String> = if !is_regex {
+            query
+                .split(|c: char| !c.is_alphanumeric() && c != '_')
+                .filter(|s| !s.is_empty())
+                .map(|s| s.to_lowercase())
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let collect_fallback = !is_regex && ((!stripped.is_empty() && stripped != query) || fallback_tokens.len() >= 2);
 
         let walker = walkdir::WalkDir::new(&root_dir)
             .follow_links(false)
             .into_iter()
             .filter_entry(|e| {
-                if e.file_type().is_dir() {
-                    !crate::graph_backend::helpers::is_noise_dir(e.path())
-                } else {
-                    true
+                if e.depth() > 0 && crate::graph_backend::helpers::is_noise_dir(e.path()) {
+                    return false;
                 }
+                if has_ignores && crate::graph_backend::helpers::path_matches_ignore(e.path(), &ignore_patterns, &root_dir) {
+                    return false;
+                }
+                true
             });
 
         for entry in walker {
@@ -1568,28 +1604,20 @@ impl GraphBackend {
                 continue;
             };
             let lines: Vec<&str> = content.lines().collect();
+            let rel_path = path
+                .strip_prefix(&root_dir)
+                .map(|p| p.to_string_lossy().replace('\\', "/"))
+                .unwrap_or_else(|_| path.to_string_lossy().replace('\\', "/"));
 
             for (idx, line) in lines.iter().enumerate() {
                 if re.is_match(line) {
                     let line_number = idx + 1;
-                    let trimmed = line.trim();
-                    let snippet = if trimmed.len() > 250 {
-                        format!("{}...", &trimmed[..247])
-                    } else {
-                        trimmed.to_string()
-                    };
+                    let snippet = truncate_utf8(line.trim(), 250);
                     let mut before_ctx = if context_lines > 0 {
                         let s = idx.saturating_sub(context_lines);
                         lines[s..idx]
                             .iter()
-                            .map(|l| {
-                                let t = l.trim();
-                                if t.len() > 180 {
-                                    format!("{}...", &t[..177])
-                                } else {
-                                    t.to_string()
-                                }
-                            })
+                            .map(|l| truncate_utf8(l.trim(), 180))
                             .collect()
                     } else {
                         Vec::new()
@@ -1598,14 +1626,7 @@ impl GraphBackend {
                         let e = (idx + 1 + context_lines).min(lines.len());
                         lines[(idx + 1)..e]
                             .iter()
-                            .map(|l| {
-                                let t = l.trim();
-                                if t.len() > 180 {
-                                    format!("{}...", &t[..177])
-                                } else {
-                                    t.to_string()
-                                }
-                            })
+                            .map(|l| truncate_utf8(l.trim(), 180))
                             .collect()
                     } else {
                         Vec::new()
@@ -1617,7 +1638,6 @@ impl GraphBackend {
                         + after_ctx.iter().map(|s| (s.len() + 10) / 4).sum::<usize>();
 
                     if estimated_tokens + snippet_token_cost > token_budget {
-                        // Truncate context to keep match within budget
                         before_ctx.clear();
                         after_ctx.clear();
                         snippet_token_cost = (snippet.len() + 10) / 4 + 1;
@@ -1629,13 +1649,8 @@ impl GraphBackend {
                     }
 
                     estimated_tokens += snippet_token_cost;
-                    let rel_path = path
-                        .strip_prefix(&root_dir)
-                        .map(|p| p.to_string_lossy().replace('\\', "/"))
-                        .unwrap_or_else(|_| path.to_string_lossy().replace('\\', "/"));
-
                     matches.push(LiteralMatch {
-                        file_path: rel_path,
+                        file_path: rel_path.clone(),
                         line_number,
                         line_content: snippet,
                         before_context: before_ctx,
@@ -1646,6 +1661,22 @@ impl GraphBackend {
                         status = "max_matches_reached".to_string();
                         break;
                     }
+                } else if collect_fallback && matches.is_empty() && fallback_matches.len() < max_matches {
+                    let line_lower = line.to_lowercase();
+                    let line_matches = if fallback_tokens.len() >= 2 {
+                        fallback_tokens.iter().all(|t| line_lower.contains(t))
+                    } else {
+                        line_lower.contains(&stripped_lower)
+                    };
+                    if line_matches {
+                        fallback_matches.push(LiteralMatch {
+                            file_path: rel_path.clone(),
+                            line_number: idx + 1,
+                            line_content: truncate_utf8(line.trim(), 250),
+                            before_context: Vec::new(),
+                            after_context: Vec::new(),
+                        });
+                    }
                 }
             }
             if status != "success" {
@@ -1653,172 +1684,9 @@ impl GraphBackend {
             }
         }
 
-        if matches.is_empty() && !is_regex {
-            let stripped = query
-                .replace('\\', "")
-                .trim_matches(|c| c == '"' || c == '\'')
-                .trim()
-                .to_string();
-            let tokens: Vec<String> = query
-                .split(|c: char| !c.is_alphanumeric() && c != '_')
-                .filter(|s| !s.is_empty())
-                .map(|s| s.to_lowercase())
-                .collect();
-
-            if (!stripped.is_empty() && stripped != query) || tokens.len() >= 2 {
-                let fallback_walker = walkdir::WalkDir::new(&root_dir)
-                    .follow_links(false)
-                    .into_iter()
-                    .filter_entry(|e| {
-                        if e.file_type().is_dir() {
-                            !crate::graph_backend::helpers::is_noise_dir(e.path())
-                        } else {
-                            true
-                        }
-                    });
-
-                for entry in fallback_walker {
-                    let Ok(entry) = entry else { continue };
-                    if !entry.file_type().is_file() {
-                        continue;
-                    };
-                    let path = entry.path();
-
-                    if let Some(ext) = path.extension().and_then(|s| s.to_str()) {
-                        let ext_lower = ext.to_lowercase();
-                        if matches!(
-                            ext_lower.as_str(),
-                            "exe"
-                                | "dll"
-                                | "so"
-                                | "png"
-                                | "jpg"
-                                | "jpeg"
-                                | "gif"
-                                | "webp"
-                                | "ico"
-                                | "wasm"
-                                | "zip"
-                                | "tar"
-                                | "gz"
-                                | "parquet"
-                                | "duckdb"
-                                | "db"
-                                | "lock"
-                                | "onnx"
-                                | "bin"
-                                | "pyc"
-                                | "tsbuildinfo"
-                                | "map"
-                        ) {
-                            continue;
-                        }
-                    }
-
-                    if let Ok(meta) = entry.metadata() {
-                        if meta.len() > 512 * 1024 {
-                            continue;
-                        }
-                    }
-
-                    let Ok(content) = std::fs::read_to_string(path) else {
-                        continue;
-                    };
-                    let lines: Vec<&str> = content.lines().collect();
-
-                    for (idx, line) in lines.iter().enumerate() {
-                        let line_lower = line.to_lowercase();
-                        let line_matches = if tokens.len() >= 2 {
-                            tokens.iter().all(|t| line_lower.contains(t))
-                        } else {
-                            line_lower.contains(&stripped.to_lowercase())
-                        };
-
-                        if line_matches {
-                            let line_number = idx + 1;
-                            let trimmed = line.trim();
-                            let snippet = if trimmed.len() > 250 {
-                                format!("{}...", &trimmed[..247])
-                            } else {
-                                trimmed.to_string()
-                            };
-                            let mut before_ctx = if context_lines > 0 {
-                                let s = idx.saturating_sub(context_lines);
-                                lines[s..idx]
-                                    .iter()
-                                    .map(|l| {
-                                        let t = l.trim();
-                                        if t.len() > 180 {
-                                            format!("{}...", &t[..177])
-                                        } else {
-                                            t.to_string()
-                                        }
-                                    })
-                                    .collect()
-                            } else {
-                                Vec::new()
-                            };
-                            let mut after_ctx = if context_lines > 0 {
-                                let e = (idx + 1 + context_lines).min(lines.len());
-                                lines[(idx + 1)..e]
-                                    .iter()
-                                    .map(|l| {
-                                        let t = l.trim();
-                                        if t.len() > 180 {
-                                            format!("{}...", &t[..177])
-                                        } else {
-                                            t.to_string()
-                                        }
-                                    })
-                                    .collect()
-                            } else {
-                                Vec::new()
-                            };
-
-                            let mut snippet_token_cost = (snippet.len() + 10) / 4
-                                + 1
-                                + before_ctx.iter().map(|s| (s.len() + 10) / 4).sum::<usize>()
-                                + after_ctx.iter().map(|s| (s.len() + 10) / 4).sum::<usize>();
-
-                            if estimated_tokens + snippet_token_cost > token_budget {
-                                // Truncate context to keep match within budget
-                                before_ctx.clear();
-                                after_ctx.clear();
-                                snippet_token_cost = (snippet.len() + 10) / 4 + 1;
-                            }
-
-                            if estimated_tokens + snippet_token_cost > token_budget
-                                && !matches.is_empty()
-                            {
-                                status = "budget_reached".to_string();
-                                break;
-                            }
-
-                            estimated_tokens += snippet_token_cost;
-                            let rel_path = path
-                                .strip_prefix(&root_dir)
-                                .map(|p| p.to_string_lossy().replace('\\', "/"))
-                                .unwrap_or_else(|_| path.to_string_lossy().replace('\\', "/"));
-
-                            matches.push(LiteralMatch {
-                                file_path: rel_path,
-                                line_number,
-                                line_content: snippet,
-                                before_context: before_ctx,
-                                after_context: after_ctx,
-                            });
-
-                            if matches.len() >= max_matches {
-                                status = "max_matches_reached".to_string();
-                                break;
-                            }
-                        }
-                    }
-                    if matches.len() >= max_matches {
-                        break;
-                    }
-                }
-            }
+        if matches.is_empty() && !fallback_matches.is_empty() {
+            estimated_tokens = fallback_matches.iter().map(|m| (m.line_content.len() + 10) / 4 + 1).sum();
+            matches = fallback_matches;
         }
 
         Ok(LiteralSearchResult {

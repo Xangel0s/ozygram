@@ -315,6 +315,48 @@ paging_threshold = 4000"#.to_string()
                 return Ok(Some(ok_response(id, serde_json::to_value(res)?)));
             }
 
+            // Adaptive multi-workspace switch: if project_path or an absolute file_path
+            // belongs to another valid project root (.git/.ozymem), switch backend cleanly.
+            let requested_root: Option<PathBuf> = {
+                let explicit = tool_call
+                    .arguments
+                    .get("project_path")
+                    .and_then(Value::as_str)
+                    .map(PathBuf::from);
+                let from_file = tool_call
+                    .arguments
+                    .get("file_path")
+                    .or_else(|| tool_call.arguments.get("path"))
+                    .and_then(Value::as_str)
+                    .map(PathBuf::from)
+                    .filter(|p| p.is_absolute() && p.exists());
+
+                explicit
+                    .or(from_file)
+                    .and_then(|p| crate::state::find_project_root_from(&p))
+                    .filter(|root| crate::state::is_project_root(root))
+            };
+
+            if let Some(ref target_root) = requested_root {
+                let needs_switch = {
+                    let guard_r = backend.read().await;
+                    match guard_r.as_ref().and_then(|gb| gb.project_path()) {
+                        Some(curr) => {
+                            let c1 = target_root.canonicalize().unwrap_or_else(|_| target_root.clone());
+                            let c2 = PathBuf::from(&curr).canonicalize().unwrap_or_else(|_| PathBuf::from(&curr));
+                            c1 != c2
+                        }
+                        None => true,
+                    }
+                };
+                if needs_switch {
+                    if let Ok(new_gb) = GraphBackend::open_for_project(target_root) {
+                        let mut guard_w = backend.write().await;
+                        *guard_w = Some(new_gb);
+                    }
+                }
+            }
+
             let guard = backend.read().await;
             let Some(ref backend_guard) = *guard else {
                 return Ok(Some(error_response(
