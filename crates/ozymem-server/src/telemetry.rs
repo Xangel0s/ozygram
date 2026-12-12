@@ -195,18 +195,21 @@ fn canonical_json(value: &Value) -> Value {
     }
 }
 
-/// True when the same tool+action+args was already executed in this session.
+/// True when the same tool+action+args was already executed with meaningful output
+/// within the recent loop-breaker window (120s) in this session.
 pub fn was_called_before(
     project_root: Option<&str>,
     tool: &str,
     action: &str,
     args_hash: &str,
 ) -> bool {
+    let cutoff_ms = now_ms().saturating_sub(120_000);
     with_conn(project_root, |conn| {
         conn.query_row(
             "SELECT EXISTS(SELECT 1 FROM mcp_telemetry_log \
-             WHERE session_id = ?1 AND tool = ?2 AND action = ?3 AND args_hash = ?4)",
-            params![session_id(), tool, action, args_hash],
+             WHERE session_id = ?1 AND tool = ?2 AND action = ?3 AND args_hash = ?4 \
+             AND ts_ms >= ?5 AND is_error = 0 AND output_tokens > 30)",
+            params![session_id(), tool, action, args_hash, cutoff_ms],
             |row| row.get::<_, i64>(0),
         )
         .unwrap_or(0)

@@ -27,11 +27,12 @@ pub fn handle_tools_list(
                 },
                 mcp_common::ToolDefinition {
                     name: "ozy_explore",
-                    description: "[META-TOOL: EXPLORE] Replaces read_file, grep and findstr. Actions: 'impact' (blast radius), 'contracts' (AST signatures), 'view' (numbered code slice), 'search', 'symbol', 'tree', 'summary'. Use for unknown targets or multi-module questions.",
+                    description: "[META-TOOL: EXPLORE] AST contracts, multi-hop impact & indexed search for large files or cross-module queries. Actions: 'impact', 'contracts', 'view', 'search', 'symbol', 'tree', 'summary'.",
                     input_schema: json!({
                         "type": "object",
                         "properties": {
                             "file_path": { "type": "string" },
+                            "project_path": { "type": "string" },
                             "action": { "type": "string", "enum": ["contracts", "view", "impact", "symbol", "tree", "summary", "search", "route", "capability_map", "spec"], "default": "contracts" },
                             "symbol_name": { "type": "string" },
                             "query": { "type": "string", "description": "Search text or goal." },
@@ -102,7 +103,7 @@ pub fn handle_tools_list(
                 },
                 mcp_common::ToolDefinition {
                     name: "ozy_plan",
-                    description: "[META-TOOL: PLAN] Call on turn 1 for any plan, audit, new module or refactor. Native EFE-MCTS planner returns the strict topological edit sequence, reverse blast radius and caller arity checks in under 1s. Replaces manual markdown plans.",
+                    description: "[META-TOOL: PLAN] Use for multi-module plans, new modules, or unfamiliar repos. Skip for simple single-file fixes. Returns topological edit sequence, key contracts and blast radius.",
                     input_schema: json!({
                         "type": "object",
                         "properties": {
@@ -110,6 +111,7 @@ pub fn handle_tools_list(
                             "file_path": { "type": "string", "description": "Optional seed file." },
                             "project": { "type": "string", "description": "Active project." },
                             "max_tokens": { "type": "integer", "default": 4000 },
+                            "multi_agent": { "type": "boolean", "default": false },
                             "critique_role": {
                                 "type": "string",
                                 "enum": ["architect", "security_critic", "code_reviewer", "test_engineer"],

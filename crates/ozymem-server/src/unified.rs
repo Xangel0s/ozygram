@@ -702,15 +702,9 @@ pub async fn handle_ozy_plan(
         Err(e) => format!("[ALERT: BRAIN_FALLBACK] Could not execute brain planner: {e}"),
     };
 
-    // Detect domains across repository files
+    // Detect root & filter external paths
     let root_opt = backend.project_path();
-    let all_files = backend.list_all_files().unwrap_or_default();
-    let mut detected_set = std::collections::BTreeSet::new();
-    for f in &all_files {
-        let dom = crate::formatters::extract_domain_with_root(f, root_opt.as_deref());
-        detected_set.insert(dom);
-    }
-    let domains_detected: Vec<String> = detected_set.into_iter().collect();
+    let norm_root_opt = root_opt.as_ref().map(|r| r.replace('\\', "/").to_lowercase());
 
     // Determine target/affected files
     let mut affected_files = Vec::new();
@@ -738,7 +732,7 @@ pub async fn handle_ozy_plan(
 
     // Fallback: search unified search if no affected files specified
     if all_affected.is_empty() {
-        if let Ok(search_res) = backend.unified_search(goal, None, None, 10).await {
+        if let Ok(search_res) = backend.unified_search(goal, None, None, 6).await {
             for res in search_res {
                 if !all_affected.contains(&res.path) {
                     all_affected.push(res.path);
@@ -747,50 +741,95 @@ pub async fn handle_ozy_plan(
         }
     }
 
-    // Group affected files by domain
-    let mut domain_to_files: std::collections::BTreeMap<String, Vec<String>> = std::collections::BTreeMap::new();
-    for f in &all_affected {
-        let dom = crate::formatters::extract_domain_with_root(f, root_opt.as_deref());
-        domain_to_files.entry(dom).or_default().push(f.clone());
+    // Filter out any path that belongs to another repository
+    if let Some(ref norm_root) = norm_root_opt {
+        all_affected.retain(|p| {
+            let norm_p = p.replace('\\', "/").to_lowercase();
+            let is_abs = norm_p.starts_with('/') || (norm_p.len() > 2 && norm_p.as_bytes()[1] == b':');
+            !is_abs || norm_p.starts_with(norm_root)
+        });
     }
 
-    // If still empty, create tasks for detected domains or a default domain
-    if domain_to_files.is_empty() {
-        if !domains_detected.is_empty() {
-            for d in &domains_detected {
-                domain_to_files.insert(d.clone(), Vec::new());
+    let mut final_text = brain_report;
+
+    // Enrich with compact AST contracts & 1-hop direct callers for top 3 matched files
+    if !all_affected.is_empty() {
+        let mut contract_notes = String::new();
+        for f in all_affected.iter().take(3) {
+            if let Ok(Some(ctx)) = backend.get_file_context(f).await {
+                let callers = backend.analyze_impact(f, 1).len();
+                let fns: Vec<String> = ctx
+                    .functions
+                    .iter()
+                    .take(6)
+                    .map(|func| format!("{}(L{}-{})", func.name, func.start_line, func.end_line))
+                    .collect();
+                let rel = norm_root_opt
+                    .as_ref()
+                    .and_then(|r| {
+                        let nf = f.replace('\\', "/");
+                        if nf.to_lowercase().starts_with(r) {
+                            Some(nf[r.len()..].trim_start_matches('/').to_string())
+                        } else {
+                            None
+                        }
+                    })
+                    .unwrap_or_else(|| f.clone());
+                contract_notes.push_str(&format!("- `{}` ({} direct callers): {}\n", rel, callers, if fns.is_empty() { "no AST symbols".to_string() } else { fns.join(", ") }));
             }
-        } else {
-            domain_to_files.insert("root".to_string(), Vec::new());
+        }
+        if !contract_notes.is_empty() {
+            final_text.push_str("\n### Key Contracts & Direct Callers\n");
+            final_text.push_str(&contract_notes);
         }
     }
 
-    let domains_affected: Vec<String> = domain_to_files.keys().cloned().collect();
+    // Only emit heavy multi-agent JSON partition when explicitly requested
+    let multi_agent = tool_call
+        .arguments
+        .get("multi_agent")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    if multi_agent {
+        let all_files = backend.list_all_files().unwrap_or_default();
+        let mut detected_set = std::collections::BTreeSet::new();
+        for f in &all_files {
+            detected_set.insert(crate::formatters::extract_domain_with_root(f, root_opt.as_deref()));
+        }
+        let domains_detected: Vec<String> = detected_set.into_iter().collect();
 
-    let subagent_tasks: Vec<Value> = domain_to_files
-        .into_iter()
-        .map(|(domain, files)| {
-            serde_json::json!({
-                "domain": domain,
-                "files": files,
-                "prompt": format!(
-                    "Orchestrate implementation in domain '{}' for goal: '{}'. Follow Three-Dimensional Protocol: inspect AST contracts via ozy_context, apply atomic patches via ozy_patch, and run domain tests.",
-                    domain, goal
-                )
+        let mut domain_to_files: std::collections::BTreeMap<String, Vec<String>> = std::collections::BTreeMap::new();
+        for f in &all_affected {
+            let dom = crate::formatters::extract_domain_with_root(f, root_opt.as_deref());
+            domain_to_files.entry(dom).or_default().push(f.clone());
+        }
+        if domain_to_files.is_empty() {
+            domain_to_files.insert("root".to_string(), Vec::new());
+        }
+        let domains_affected: Vec<String> = domain_to_files.keys().cloned().collect();
+        let subagent_tasks: Vec<Value> = domain_to_files
+            .into_iter()
+            .map(|(domain, files)| {
+                serde_json::json!({
+                    "domain": domain,
+                    "files": files,
+                    "prompt": format!(
+                        "Orchestrate implementation in domain '{}' for goal: '{}'. Inspect AST contracts via ozy_explore, simulate/apply patches via ozy_refactor, and run domain tests.",
+                        domain, goal
+                    )
+                })
             })
-        })
-        .collect();
+            .collect();
 
-    let partition_json = serde_json::json!({
-        "domains_detected": domains_detected,
-        "domains_affected": domains_affected,
-        "subagent_tasks": subagent_tasks
-    });
-
-    let mut final_text = brain_report;
-    final_text.push_str("\n\n=== OZY MULTI-AGENT DOMAIN PARTITION ===\n```json\n");
-    final_text.push_str(&serde_json::to_string_pretty(&partition_json)?);
-    final_text.push_str("\n```\n");
+        let partition_json = serde_json::json!({
+            "domains_detected": domains_detected,
+            "domains_affected": domains_affected,
+            "subagent_tasks": subagent_tasks
+        });
+        final_text.push_str("\n\n=== OZY MULTI-AGENT DOMAIN PARTITION ===\n```json\n");
+        final_text.push_str(&serde_json::to_string_pretty(&partition_json)?);
+        final_text.push_str("\n```\n");
+    }
 
     Ok(ToolCallResult {
         content: vec![ContentBlock {

@@ -167,23 +167,27 @@ pub(crate) async fn handle_ozy_brain(
     scored_files.sort_by(|a, b| b.0.cmp(&a.0));
     let anchor_files: Vec<String> = scored_files.iter().take(5).map(|(_, p)| p.clone()).collect();
 
+    let is_verbose = tool_call.arguments.get("verbose").and_then(Value::as_bool).unwrap_or(false);
+    let mem_limit = if is_verbose { limit.min(30) } else { limit.min(8) };
+
     let observations = backend
-        .recent_observations(Some(&project), Some("project"), limit.min(30))
+        .recent_observations(Some(&project), Some("project"), mem_limit)
         .unwrap_or_default();
     let relevant_observations = if !goal.is_empty() {
         backend
-            .search_observations(goal, Some(&project), Some("project"), None, limit.min(30))
+            .search_observations(goal, Some(&project), Some("project"), None, mem_limit)
             .unwrap_or_default()
     } else {
         Vec::new()
     };
-    let lessons = backend
-        .recent_lessons(None, limit.min(30))
-        .await
-        .unwrap_or_default();
+    let lessons = if is_verbose {
+        backend.recent_lessons(None, mem_limit).await.unwrap_or_default()
+    } else {
+        Vec::new()
+    };
     let relevant_lessons = if !goal.is_empty() {
         backend
-            .search_lessons(goal, None, limit.min(30))
+            .search_lessons(goal, None, mem_limit)
             .await
             .unwrap_or_default()
     } else {
@@ -307,8 +311,10 @@ pub(crate) async fn handle_ozy_brain(
 
     let optimal_policy_opt = backend.get_latest_optimal_policy(None).ok().flatten();
 
+    let project_root_opt = backend.project_path();
     let payload = json!({
         "project": project,
+        "project_root": project_root_opt,
         "goal": goal,
         "query": tool_call.arguments.get("query").cloned().unwrap_or(Value::Null),
         "db_path": db_path,
@@ -360,6 +366,30 @@ pub(crate) async fn handle_ozy_brain(
     let is_verbose = tool_call.arguments.get("verbose").and_then(Value::as_bool).unwrap_or(false);
     if let Some(obj) = response.as_object_mut() {
         obj.insert("verbose".to_string(), json!(is_verbose));
+        if let Some(ref active_root) = project_root_opt {
+            let norm_root = active_root.replace('\\', "/").to_lowercase();
+            let mut filtered_external = false;
+            if let Some(seq) = obj
+                .get_mut("structured_plan")
+                .and_then(|s| s.get_mut("topological_edit_sequence"))
+                .and_then(Value::as_array_mut)
+            {
+                let before = seq.len();
+                seq.retain(|item| {
+                    let f = item.get("file").and_then(Value::as_str).unwrap_or("");
+                    let norm_f = f.replace('\\', "/").to_lowercase();
+                    let is_abs = norm_f.starts_with('/') || (norm_f.len() > 2 && norm_f.as_bytes()[1] == b':');
+                    !is_abs || norm_f.starts_with(&norm_root)
+                });
+                if seq.len() < before {
+                    filtered_external = true;
+                }
+            }
+            if filtered_external {
+                obj.insert("confidence".to_string(), json!(0.25));
+                obj.insert("cross_project_filtered".to_string(), json!(true));
+            }
+        }
     }
 
     if action == "repair_drift" {
@@ -1068,6 +1098,9 @@ pub fn format_ozy_brain_response(value: &Value) -> String {
             .and_then(|s| s.get("goal").and_then(Value::as_str))
             .unwrap_or(summary);
         let mut body = format!("# Ozy Brain: {action} (Confidence: {confidence:.2})\n**Goal**: {goal}\n\n");
+        if value.get("cross_project_filtered").and_then(Value::as_bool).unwrap_or(false) {
+            body.push_str("> [ALERT: CROSS_PROJECT_FILTERED] Ignored external-repo suggestions from brain cache.\n\n");
+        }
 
         if let Some(steps) = structured.and_then(|s| s.get("topological_edit_sequence").and_then(Value::as_array)) {
             if !steps.is_empty() {

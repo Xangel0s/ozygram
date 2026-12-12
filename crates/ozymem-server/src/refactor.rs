@@ -286,13 +286,21 @@ pub async fn handle_explore(
                 .get("depth")
                 .or_else(|| tool_call.arguments.get("max_depth"))
                 .and_then(Value::as_u64)
-                .unwrap_or(3) as u32;
+                .unwrap_or(2) as u32;
             let file_path = tool_call
                 .arguments
                 .get("file_path")
                 .and_then(Value::as_str)
                 .unwrap_or(".");
-            backend.get_file_tree(file_path, depth, "text")?
+            let tree = backend.get_file_tree(file_path, depth, "text")?;
+            let lines: Vec<&str> = tree.lines().collect();
+            if lines.len() > 60 {
+                let mut truncated = lines[..60].join("\n");
+                truncated.push_str(&format!("\n... ({} more entries; pass depth=1 or a subdir in file_path)", lines.len() - 60));
+                truncated
+            } else {
+                tree
+            }
         }
         "summary" => {
             let summary = backend.get_graph_summary().await?;
@@ -368,14 +376,7 @@ pub async fn handle_explore(
             }
 
             let mut out = String::new();
-            out.push_str("=== [OZY_BRAIN: COGNITIVE TOOL ROUTER] ===\n");
-            out.push_str(&format!("User Objective: \"{}\"\n", query));
-            out.push_str("Status: OPTIMAL_WORKFLOW_RESOLVED\n\n");
-
-            out.push_str("[DIRECTIVE: ANTI_PATTERNS_VETO]\n");
-            out.push_str("[VETO] Do not use grep, findstr, or shell searches.\n");
-            out.push_str("[VETO] Do not read files line-by-line (chunked slices).\n");
-            out.push_str("[OK] Execute the preloaded tool call below.\n\n");
+            out.push_str(&format!("Route for \"{}\":\n", query));
 
             if let Some(file) = &matched_file {
                 let (effective, resolved) = crate::symbols::resolve_effective_path(backend, file);
@@ -414,12 +415,13 @@ pub async fn handle_explore(
 
             out
         }
-        "search" => {
+        "search" | "search_literal" | "literal" | "task" => {
             let query = tool_call
                 .arguments
                 .get("query")
+                .or_else(|| tool_call.arguments.get("goal"))
                 .and_then(Value::as_str)
-                .ok_or_else(|| anyhow::anyhow!("missing 'query'"))?;
+                .ok_or_else(|| anyhow::anyhow!("missing 'query' (valid ozy_explore actions: contracts, view, impact, symbol, tree, summary, search)"))?;
             let max_matches = tool_call
                 .arguments
                 .get("max_matches")
@@ -434,7 +436,12 @@ pub async fn handle_explore(
 
             let matches = backend.search_literal(query, path_prefix, false, false, 5000, max_matches, 2)?;
             if matches.matches.is_empty() {
-                format!("No occurrences found for query '{}'.", query)
+                let root_label = backend.project_path().unwrap_or_else(|| "unknown".to_string());
+                let indexed_count = backend.list_all_files().map(|f| f.len()).unwrap_or(0);
+                format!(
+                    "No occurrences found for '{}' (root={}, indexed={} files).",
+                    query, root_label, indexed_count
+                )
             } else {
                 let mut out = format!("Found {} occurrence(s) for '{}':\n", matches.matches.len(), query);
                 for m in matches.matches {
