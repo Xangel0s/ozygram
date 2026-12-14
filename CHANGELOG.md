@@ -4,6 +4,15 @@ All notable changes to Ozygram will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.3] - 2026-12-14
+
+### Fixed
+- **Release workflow standalone ozy-brain build**: replaced full editable dependency resolution (`pip install -e python/ozy-brain`, which hit pip `resolution-too-deep` with latest pydantic-ai/litellm/chromadb graph) with `pip install --no-deps -e python/ozy-brain` plus explicit `pyinstaller`/`hatchling`; removed `continue-on-error` and added explicit missing-binary failure so release is now gated on producing `ozy-brain` assets on every platform.
+- **GitHub Actions runtime modernization**: upgraded `actions/checkout@v5`, `actions/setup-python@v6`, `actions/upload-artifact@v7`, `actions/download-artifact@v8`, `softprops/action-gh-release@v3` to remove Node.js 20 deprecation warnings.
+
+### Changed
+- Workspace version bumped to `0.3.3` (supersedes the initial `v0.3.2` release which was published without `ozy-brain` assets).
+
 ## [0.3.2] - 2026-12-14
 
 ### Added
