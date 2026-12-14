@@ -71,6 +71,7 @@ pub enum MemoryEdgeType {
     CoupledWith,
     CausesRegression,
     Supersedes,
+    Contradicts,
     Reinforces,
     DerivedFrom,
     ConsumesEndpoint,
@@ -84,6 +85,7 @@ impl fmt::Display for MemoryEdgeType {
             Self::CoupledWith => write!(f, "coupled_with"),
             Self::CausesRegression => write!(f, "causes_regression"),
             Self::Supersedes => write!(f, "supersedes"),
+            Self::Contradicts => write!(f, "contradicts"),
             Self::Reinforces => write!(f, "reinforces"),
             Self::DerivedFrom => write!(f, "derived_from"),
             Self::ConsumesEndpoint => write!(f, "consumes_endpoint"),
@@ -100,6 +102,7 @@ impl std::str::FromStr for MemoryEdgeType {
             "coupled_with" => Ok(Self::CoupledWith),
             "causes_regression" => Ok(Self::CausesRegression),
             "supersedes" => Ok(Self::Supersedes),
+            "contradicts" => Ok(Self::Contradicts),
             "reinforces" => Ok(Self::Reinforces),
             "derived_from" => Ok(Self::DerivedFrom),
             "consumes_endpoint" | "endpoint_consumer" => Ok(Self::ConsumesEndpoint),
@@ -149,6 +152,8 @@ pub struct RankedMemory {
     pub sources: Vec<String>,
     #[serde(default)]
     pub superseded: bool,
+    #[serde(default)]
+    pub contradicted: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -442,6 +447,7 @@ pub(crate) struct Inner {
     pub(crate) sqlite: Connection,
     pub(crate) project_path: Option<String>,
     pub(crate) workspace_root: String,
+    pub(crate) vector_cache: Option<crate::graph_backend::vector_cache::LessonVectorCache>,
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]

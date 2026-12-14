@@ -27,6 +27,23 @@ impl GraphBackend {
              PRAGMA cache_size = -64000;",
         )?;
 
+        // Non-destructive backup before any versioned schema migration.
+        if Path::new(&path).exists() {
+            let existing_version: i32 = sqlite
+                .query_row("PRAGMA user_version;", [], |r| r.get(0))
+                .unwrap_or(0);
+            if existing_version > 0 && existing_version < 6 {
+                let backup_path = format!("{path}.bak");
+                // Consistent snapshot including WAL state; fallback to file copy.
+                if sqlite
+                    .execute("VACUUM INTO ?1", params![backup_path])
+                    .is_err()
+                {
+                    let _ = std::fs::copy(&path, &backup_path);
+                }
+            }
+        }
+
         let engram_path = Path::new(&path)
             .parent()
             .unwrap_or(Path::new("."))
@@ -43,6 +60,7 @@ impl GraphBackend {
                 sqlite,
                 project_path: None,
                 workspace_root: String::new(),
+                vector_cache: None,
             }),
             tenant_id: "local".to_string(),
             scanning: AtomicBool::new(false),
@@ -72,10 +90,11 @@ impl GraphBackend {
             .sqlite
             .query_row("PRAGMA user_version;", [], |r| r.get(0))
             .unwrap_or(0);
-        if version >= 5 {
+        if version >= 6 {
             return Ok(());
         }
 
+        if version < 5 {
         inner.sqlite.execute_batch(
             "CREATE TABLE IF NOT EXISTS tenants (
                 id TEXT PRIMARY KEY,
@@ -735,6 +754,7 @@ impl GraphBackend {
                     'coupled_with',
                     'causes_regression',
                     'supersedes',
+                    'contradicts',
                     'reinforces',
                     'derived_from',
                     'consumes_endpoint',
@@ -887,7 +907,100 @@ impl GraphBackend {
 
         // Set user_version so future startups skip all DDL operations
         let _ = inner.sqlite.execute("PRAGMA user_version = 5;", []);
+        } // end version < 5 bootstrap
 
+        // --- v5 -> v6 migration: contradicts edge type + sync state + embedding version ---
+        inner.sqlite.execute_batch(
+            "CREATE TABLE IF NOT EXISTS memory_meta (
+                key TEXT PRIMARY KEY,
+                value TEXT NOT NULL
+            );
+            INSERT OR IGNORE INTO memory_meta(key, value) VALUES ('embeddings_version', '0');
+
+            CREATE TABLE IF NOT EXISTS memory_sync_state (
+                adapter TEXT NOT NULL,
+                entity_type TEXT NOT NULL,
+                entity_id TEXT NOT NULL,
+                last_hash TEXT NOT NULL DEFAULT '',
+                last_revision INTEGER NOT NULL DEFAULT 0,
+                synced_at TEXT NULL,
+                status TEXT NOT NULL DEFAULT 'pending',
+                retry_count INTEGER NOT NULL DEFAULT 0,
+                last_error TEXT NULL,
+                PRIMARY KEY (adapter, entity_type, entity_id)
+            );
+            CREATE INDEX IF NOT EXISTS idx_sync_state_status
+                ON memory_sync_state(adapter, status);
+
+            DROP TRIGGER IF EXISTS lessons_emb_version_ai;
+            DROP TRIGGER IF EXISTS lessons_emb_version_au;
+            DROP TRIGGER IF EXISTS lessons_emb_version_ad;
+            CREATE TRIGGER lessons_emb_version_ai AFTER INSERT ON lessons BEGIN
+                INSERT INTO memory_meta(key, value) VALUES ('embeddings_version', '1')
+                ON CONFLICT(key) DO UPDATE SET value = CAST(CAST(value AS INTEGER) + 1 AS TEXT);
+            END;
+            CREATE TRIGGER lessons_emb_version_au AFTER UPDATE ON lessons BEGIN
+                INSERT INTO memory_meta(key, value) VALUES ('embeddings_version', '1')
+                ON CONFLICT(key) DO UPDATE SET value = CAST(CAST(value AS INTEGER) + 1 AS TEXT);
+            END;
+            CREATE TRIGGER lessons_emb_version_ad AFTER DELETE ON lessons BEGIN
+                INSERT INTO memory_meta(key, value) VALUES ('embeddings_version', '1')
+                ON CONFLICT(key) DO UPDATE SET value = CAST(CAST(value AS INTEGER) + 1 AS TEXT);
+            END;"
+        )?;
+
+        // Rebuild memory_edges only when its CHECK constraint predates 'contradicts'.
+        let edges_sql: Option<String> = {
+            let mut stmt = inner.sqlite.prepare(
+                "SELECT sql FROM sqlite_master WHERE type='table' AND name='memory_edges'",
+            )?;
+            let mut rows = stmt.query([])?;
+            rows.next()?.map(|row| row.get::<_, String>(0)).transpose()?
+        };
+        if let Some(sql) = edges_sql {
+            if !sql.contains("contradicts") {
+                inner.sqlite.execute_batch("PRAGMA foreign_keys=OFF;")?;
+                let migration_result = inner.sqlite.execute_batch(
+                    "BEGIN IMMEDIATE;
+                    CREATE TABLE memory_edges_v6 (
+                        source_type TEXT NOT NULL CHECK(source_type IN ('memory', 'file', 'symbol', 'trajectory_node', 'endpoint', 'database_table')),
+                        source_id TEXT NOT NULL,
+                        target_type TEXT NOT NULL CHECK(target_type IN ('memory', 'file', 'symbol', 'trajectory_node', 'endpoint', 'database_table')),
+                        target_id TEXT NOT NULL,
+                        edge_type TEXT NOT NULL CHECK(edge_type IN (
+                            'applies_to',
+                            'coupled_with',
+                            'causes_regression',
+                            'supersedes',
+                            'contradicts',
+                            'reinforces',
+                            'derived_from',
+                            'consumes_endpoint',
+                            'touches_table'
+                        )),
+                        weight REAL NOT NULL DEFAULT 1.0,
+                        created_at TEXT NOT NULL,
+                        tenant_id TEXT NOT NULL,
+                        workspace_root TEXT NOT NULL DEFAULT '',
+                        PRIMARY KEY (source_type, source_id, target_type, target_id, edge_type, tenant_id)
+                    );
+                    INSERT OR IGNORE INTO memory_edges_v6
+                        SELECT source_type, source_id, target_type, target_id, edge_type,
+                               weight, created_at, tenant_id, workspace_root
+                        FROM memory_edges;
+                    DROP TABLE memory_edges;
+                    ALTER TABLE memory_edges_v6 RENAME TO memory_edges;
+                    CREATE INDEX IF NOT EXISTS idx_memory_edges_src ON memory_edges(source_type, source_id, tenant_id);
+                    CREATE INDEX IF NOT EXISTS idx_memory_edges_dst ON memory_edges(target_type, target_id, tenant_id);
+                    CREATE INDEX IF NOT EXISTS idx_memory_edges_type ON memory_edges(edge_type, tenant_id);
+                    COMMIT;",
+                );
+                let _ = inner.sqlite.execute_batch("PRAGMA foreign_keys=ON;");
+                migration_result?;
+            }
+        }
+
+        let _ = inner.sqlite.execute("PRAGMA user_version = 6;", []);
         Ok(())
     }
 

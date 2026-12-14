@@ -491,6 +491,33 @@ pub async fn handle_memory_tool(
                                 is_error: None,
                             }
                         }
+                        "sync_all" => {
+                            let adapters: Option<Vec<String>> = match tool_call.arguments.get("adapters") {
+                                Some(Value::Array(items)) => Some(
+                                    items
+                                        .iter()
+                                        .filter_map(Value::as_str)
+                                        .map(|s| s.to_string())
+                                        .collect(),
+                                ),
+                                Some(Value::String(s)) => Some(
+                                    s.split(',')
+                                        .map(|part| part.trim().to_string())
+                                        .filter(|part| !part.is_empty())
+                                        .collect(),
+                                ),
+                                _ => None,
+                            };
+                            let report = backend.sync_all_memory(adapters.as_deref())?;
+                            let text = serde_json::to_string_pretty(&report)?;
+                            ToolCallResult {
+                                content: vec![ContentBlock {
+                                    kind: "text",
+                                    text: format!("[STATUS: OK] Canonical memory sync\n{text}"),
+                                }],
+                                is_error: None,
+                            }
+                        }
                         "export_markdown" => {
                             let id = tool_call.arguments.get("id").and_then(Value::as_i64);
                             if let Some(lesson_id) = id {
@@ -751,15 +778,23 @@ pub async fn handle_memory_tool(
                                             item.sources.join("+")
                                         )
                                     }
-                                    Candidate::MemoryNode(mem) => format!(
-                                        "{}. [score {:.2}] [{}] {} — {}\n   sources: {}\n",
-                                        emitted + 1,
-                                        item.score,
-                                        mem.node.kind,
-                                        mem.node.title,
-                                        clip_text(&mem.node.content, 220),
-                                        item.sources.join("+")
-                                    ),
+                                    Candidate::MemoryNode(mem) => {
+                                        let conflict = if mem.contradicted {
+                                            " [ALERT: CONTRADICTED_MEMORY]"
+                                        } else {
+                                            ""
+                                        };
+                                        format!(
+                                            "{}. [score {:.2}] [{}]{} {} — {}\n   sources: {}\n",
+                                            emitted + 1,
+                                            item.score,
+                                            mem.node.kind,
+                                            conflict,
+                                            mem.node.title,
+                                            clip_text(&mem.node.content, 220),
+                                            item.sources.join("+")
+                                        )
+                                    }
                                 };
                                 if !out.is_empty() && out.len() + line.len() > budget_chars {
                                     truncated = true;

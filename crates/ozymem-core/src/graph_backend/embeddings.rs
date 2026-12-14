@@ -8,6 +8,13 @@ use sha2::{Digest, Sha256};
 use std::path::PathBuf;
 use std::sync::Mutex;
 
+#[inline]
+fn decode_embedding_blob(blob: &[u8]) -> Vec<f32> {
+    blob.chunks_exact(4)
+        .map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]]))
+        .collect()
+}
+
 impl GraphBackend {
     /// Directorio de caché predeterminado para los modelos de embeddings locales
     pub fn default_model_cache_dir() -> PathBuf {
@@ -210,66 +217,139 @@ impl GraphBackend {
         }
 
         // Generate query embedding (outside inner lock)
-        let (embedding_bytes, _) = self.embed_text(&[query]);
+        let (embedding_bytes, model) = self.embed_text(&[query]);
         let query_vec = match embedding_bytes {
-            Some(ref b) => {
-                let chunks: Vec<[u8; 4]> = b
-                    .chunks_exact(4)
-                    .map(|c| [c[0], c[1], c[2], c[3]])
-                    .collect();
-                chunks
-                    .iter()
-                    .map(|c| f32::from_le_bytes(*c))
-                    .collect::<Vec<f32>>()
-            }
+            Some(ref b) => decode_embedding_blob(b),
             None => return Ok(Vec::new()),
         };
+        if query_vec.is_empty() {
+            return Ok(Vec::new());
+        }
+        self.search_lessons_by_vector(query, &query_vec, model, limit, min_score)
+    }
 
+    /// Exact query-vector search backed by the in-memory quantized cache.
+    /// Top candidates from int8 cache are re-scored with exact f32 cosine.
+    pub fn search_lessons_by_vector(
+        &self,
+        query: &str,
+        query_vec: &[f32],
+        model: &str,
+        limit: usize,
+        min_score: f32,
+    ) -> Result<Vec<SimilarLesson>> {
         let dim = query_vec.len();
-        if dim == 0 {
+        if dim == 0 || limit == 0 {
+            return Ok(Vec::new());
+        }
+        let mut inner = self.inner.lock().unwrap();
+        let version: String = inner
+            .sqlite
+            .query_row(
+                "SELECT value FROM memory_meta WHERE key = 'embeddings_version'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap_or_else(|_| "0".to_string());
+        let signature = format!(
+            "{}|{}|{}|{}|{}",
+            self.tenant_id, inner.workspace_root, model, dim, version
+        );
+
+        let cache_matches = inner
+            .vector_cache
+            .as_ref()
+            .map(|cache| {
+                cache.signature == signature
+                    && cache.version == version
+                    && cache.dim == dim
+            })
+            .unwrap_or(false);
+
+        if !cache_matches {
+            let vectors: Vec<(i64, Vec<f32>)> = {
+                let mut stmt = inner.sqlite.prepare(
+                    "SELECT id, embedding
+                     FROM lessons
+                     WHERE stale = 0 AND tenant_id = ?1 AND workspace_root = ?2 AND embedding IS NOT NULL
+                     ORDER BY id DESC",
+                )?;
+                let rows = stmt.query_map(
+                    params![self.tenant_id, inner.workspace_root],
+                    |row| {
+                        let id: i64 = row.get(0)?;
+                        let blob: Option<Vec<u8>> = row.get(1)?;
+                        Ok((id, blob))
+                    },
+                )?;
+                rows.filter_map(|r| r.ok())
+                    .filter_map(|(id, blob)| {
+                        let vec = blob.map(|b| decode_embedding_blob(&b))?;
+                        if vec.len() != dim {
+                            return None;
+                        }
+                        Some((id, vec))
+                    })
+                    .collect()
+            };
+            let cache = crate::graph_backend::vector_cache::LessonVectorCache::from_vectors(
+                signature,
+                version,
+                dim,
+                vectors,
+            );
+            inner.vector_cache = Some(cache);
+        }
+
+        let top_k = (limit.max(1) * 4).clamp(8, 200);
+        let approx_candidates = inner
+            .vector_cache
+            .as_ref()
+            .map(|cache| cache.search(query_vec, top_k))
+            .unwrap_or_default();
+        if approx_candidates.is_empty() {
             return Ok(Vec::new());
         }
 
-        let inner = self.inner.lock().unwrap();
-        let mut stmt = inner.sqlite.prepare(
-            "SELECT id, file_path, symbol_name, error_context, solution, kind, created_at, COALESCE(stale,0), stale_reason, embedding
-             FROM lessons
-             WHERE stale = 0 AND tenant_id = ?1 AND workspace_root = ?2 AND embedding IS NOT NULL
-             ORDER BY id DESC"
-        )?;
-
-        let rows = stmt.query_map(params![self.tenant_id, inner.workspace_root], |row| {
-            let embedding_blob: Option<Vec<u8>> = row.get(9)?;
-            let lesson = LessonEntry::from_row(row)?;
-            Ok((lesson, embedding_blob))
-        })?;
-
-        let mut scored: Vec<(SimilarLesson, Vec<f32>)> = rows
-            .filter_map(|r| r.ok())
-            .filter_map(|(lesson, blob)| {
-                let blob = blob?;
-                let chunks: Vec<[u8; 4]> = blob
-                    .chunks_exact(4)
-                    .map(|c| [c[0], c[1], c[2], c[3]])
-                    .collect();
-                let vec: Vec<f32> = chunks.iter().map(|c| f32::from_le_bytes(*c)).collect();
-                if vec.len() != dim {
-                    return None; // dimension mismatch — skip silently
-                }
-                let score = crate::cosine_similarity(&query_vec, &vec);
-                if score < min_score {
-                    return None;
-                }
-                Some((
-                    SimilarLesson {
-                        lesson,
-                        score,
-                        snippet: None,
+        // Exact f32 rescoring of the quantized top candidates.
+        let mut scored: Vec<(SimilarLesson, Vec<f32>)> = Vec::new();
+        {
+            let mut stmt = inner.sqlite.prepare(
+                "SELECT id, file_path, symbol_name, error_context, solution, kind, created_at,
+                        COALESCE(stale,0), stale_reason, embedding
+                 FROM lessons
+                 WHERE id = ?1 AND stale = 0 AND tenant_id = ?2 AND workspace_root = ?3",
+            )?;
+            for (id, _) in approx_candidates {
+                let row = stmt.query_row(
+                    params![id, self.tenant_id, inner.workspace_root],
+                    |row| {
+                        let blob: Option<Vec<u8>> = row.get(9)?;
+                        let lesson = LessonEntry::from_row(row)?;
+                        Ok((lesson, blob))
                     },
-                    vec,
-                ))
-            })
-            .collect();
+                );
+                if let Ok((lesson, blob)) = row {
+                    let Some(vec) = blob.map(|b| decode_embedding_blob(&b)) else {
+                        continue;
+                    };
+                    if vec.len() != dim {
+                        continue;
+                    }
+                    let score = crate::cosine_similarity(query_vec, &vec);
+                    if score >= min_score {
+                        scored.push((
+                            SimilarLesson {
+                                lesson,
+                                score,
+                                snippet: None,
+                            },
+                            vec,
+                        ));
+                    }
+                }
+            }
+        }
 
         scored.sort_by(|(a, _), (b, _)| {
             b.score

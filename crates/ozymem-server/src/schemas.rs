@@ -69,7 +69,7 @@ fn canonical_tool_definitions() -> Vec<mcp_common::ToolDefinition> {
             input_schema: json!({
                 "type": "object",
                 "properties": {
-                    "action": { "type": "string", "enum": ["search", "save", "file", "symbol", "recent", "similar", "get", "timeline", "sync_markdown", "export_git_notes", "import_git_notes"], "default": "search" },
+                    "action": { "type": "string", "enum": ["search", "save", "file", "symbol", "recent", "similar", "get", "timeline", "sync_markdown", "sync_all", "export_git_notes", "import_git_notes"], "default": "search" },
                     "commit_ref": { "type": "string" },
                     "note_ref": { "type": "string" },
                     "kind": { "type": "string", "enum": ["lesson", "decision", "convention", "gotcha", "module_rule", "architecture", "bugfix", "pattern", "config", "discovery", "learning", "session_summary"] },
@@ -89,7 +89,8 @@ fn canonical_tool_definitions() -> Vec<mcp_common::ToolDefinition> {
                     "after": { "type": "integer", "default": 5 },
                     "limit": { "type": "integer", "default": 10 },
                     "max_tokens": { "type": "integer", "default": 1200 },
-                    "min_score": { "type": "number", "default": 0.5 }
+                    "min_score": { "type": "number", "default": 0.5 },
+                    "adapters": { "type": "array", "items": { "type": "string" } }
                 },
                 "additionalProperties": false
             }),
@@ -319,7 +320,7 @@ pub fn handle_tools_list(
                         "properties": {
                             "action": {
                                 "type": "string",
-                                "enum": ["search", "save", "file", "symbol", "recent", "similar", "get", "timeline", "sync_markdown", "export_git_notes", "import_git_notes"],
+                                "enum": ["search", "save", "file", "symbol", "recent", "similar", "get", "timeline", "sync_markdown", "sync_all", "export_git_notes", "import_git_notes"],
                                 "default": "search",
                                 "description": "Memory action."
                             },

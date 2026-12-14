@@ -533,9 +533,13 @@ impl GraphBackend {
 
         let memory = MarkdownMemory::new(meta, &lesson.solution);
         let filename = memory.suggested_filename();
-        let full_path = kind_dir.join(filename);
-
-        std::fs::write(&full_path, memory.to_markdown())?;
+        let full_path = kind_dir.join(&filename);
+        let tmp_path = kind_dir.join(format!(".{filename}.tmp"));
+        std::fs::write(&tmp_path, memory.to_markdown())?;
+        if std::fs::rename(&tmp_path, &full_path).is_err() {
+            let _ = std::fs::remove_file(&tmp_path);
+            std::fs::write(&full_path, memory.to_markdown())?;
+        }
         Ok(full_path)
     }
 }

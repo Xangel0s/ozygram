@@ -1,0 +1,12 @@
+{
+  "vectors": 10000,
+  "dim": 384,
+  "quantization": "int8 symmetric + exact f32 rescoring",
+  "baseline_full_scan_ms": 958.224,
+  "cache_build_ms": 366.203,
+  "approximate_search_mean_us": 243550.27,
+  "backend_cached_search_median_ms": 252.944,
+  "backend_cached_search_p95_ms": 267.359,
+  "recall_at_10_vs_exact": 1.0,
+  "notes": "Debug build, synthetic 384d normalized vectors, one fixture process. Cold cached search includes cache build; warm repeats exclude build. Baseline includes SQLite fetch + full Rust scan without reranker/MMR."
+}

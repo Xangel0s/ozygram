@@ -335,6 +335,7 @@ impl GraphBackend {
                     score,
                     sources: vec!["fts5_bm25".to_string()],
                     superseded: false,
+                    contradicted: false,
                 },
             );
         }
@@ -439,6 +440,7 @@ impl GraphBackend {
                                 score,
                                 sources: vec![source.clone()],
                                 superseded: false,
+                                contradicted: false,
                             },
                         );
                     }
@@ -466,12 +468,38 @@ impl GraphBackend {
             }
         }
 
+        // Contradiction detection: both sides of a `contradicts` edge are flagged
+        // and moderately penalized so alternatives surface without hiding them.
+        let mut contradicted_ids: HashSet<String> = HashSet::new();
+        if let Ok(mut stmt) = inner.sqlite.prepare(
+            "SELECT source_id, target_id FROM memory_edges
+             WHERE edge_type = 'contradicts' AND tenant_id = ?1",
+        ) {
+            if let Ok(rows) = stmt.query_map(params![self.tenant_id], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+            }) {
+                for (source_id, target_id) in rows.flatten() {
+                    if candidates.contains_key(&source_id) {
+                        contradicted_ids.insert(source_id);
+                    }
+                    if candidates.contains_key(&target_id) {
+                        contradicted_ids.insert(target_id);
+                    }
+                }
+            }
+        }
+
         let mut ranked: Vec<RankedMemory> = candidates.into_values().collect();
         for mem in ranked.iter_mut() {
             if superseded_ids.contains(&mem.node.id) {
                 mem.score *= 0.35;
                 mem.superseded = true;
                 mem.sources.push("superseded".to_string());
+            }
+            if contradicted_ids.contains(&mem.node.id) {
+                mem.score *= 0.75;
+                mem.contradicted = true;
+                mem.sources.push("contradicts".to_string());
             }
         }
         ranked.sort_by(|a, b| {
