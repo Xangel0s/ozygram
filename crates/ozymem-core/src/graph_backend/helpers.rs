@@ -397,6 +397,32 @@ pub fn now_ts() -> String {
     chrono::Utc::now().to_rfc3339()
 }
 
+/// Builds a safe FTS5 MATCH expression from a free-form query.
+///
+/// Terms are quoted so user punctuation/operators cannot corrupt FTS syntax.
+/// `all_terms=true` joins with AND (high precision); false joins with OR (recall).
+pub fn build_fts_query(query: &str, all_terms: bool) -> Option<String> {
+    let mut terms: Vec<String> = query
+        .split(|c: char| !c.is_alphanumeric() && c != '_')
+        .map(|t| t.trim().to_lowercase())
+        .filter(|t| t.len() >= 2)
+        .take(16)
+        .collect();
+    terms.sort();
+    terms.dedup();
+    if terms.is_empty() {
+        return None;
+    }
+    let joiner = if all_terms { " AND " } else { " OR " };
+    Some(
+        terms
+            .into_iter()
+            .map(|t| format!("\"{}\"", t.replace('"', "\"\"")))
+            .collect::<Vec<_>>()
+            .join(joiner),
+    )
+}
+
 pub fn normalize_scope(scope: Option<&str>) -> &str {
     match scope {
         Some("personal") => "personal",

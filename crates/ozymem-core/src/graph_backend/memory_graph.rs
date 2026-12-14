@@ -5,10 +5,11 @@ use rusqlite::params;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::str::FromStr;
 
+use crate::graph_backend::helpers::build_fts_query;
 use crate::graph_backend::types::{
-    AutoWireReport, EndpointDependentsReport, GraphBackend, GraphEntityNode, GraphEntityType,
-    MemoryEdgeRecord, MemoryEdgeType, MemoryGraphEdge, MemoryNodeRecord, NeighborhoodResult,
-    TableLineageReport,
+    parse_timestamp_seconds, AutoWireReport, EndpointDependentsReport, GraphBackend,
+    GraphEntityNode, GraphEntityType, MemoryEdgeRecord, MemoryEdgeType, MemoryGraphEdge,
+    MemoryNodeRecord, NeighborhoodResult, RankedMemory, TableLineageReport,
 };
 
 impl GraphBackend {
@@ -226,6 +227,278 @@ impl GraphBackend {
         } else {
             Ok(None)
         }
+    }
+
+    fn memory_node_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<MemoryNodeRecord> {
+        Ok(MemoryNodeRecord {
+            id: row.get(0)?,
+            kind: row.get(1)?,
+            title: row.get(2)?,
+            content: row.get(3)?,
+            error_context: row.get(4)?,
+            solution: row.get(5)?,
+            confidence_score: row.get(6)?,
+            touch_count: row.get(7)?,
+            stale: row.get(8)?,
+            stale_reason: row.get(9)?,
+            created_at: row.get(10)?,
+            last_verified_at: row.get(11)?,
+            tenant_id: row.get(12)?,
+            workspace_root: row.get(13)?,
+        })
+    }
+
+    fn recency_score(node: &MemoryNodeRecord, now_secs: u64) -> f64 {
+        let ts = if !node.last_verified_at.trim().is_empty() {
+            parse_timestamp_seconds(&node.last_verified_at)
+        } else {
+            parse_timestamp_seconds(&node.created_at)
+        };
+        match ts {
+            Some(created) => {
+                let age_secs = now_secs.saturating_sub(created) as f64;
+                let age_days = age_secs / 86_400.0;
+                // Half-life of 120 days; very old memories still retain a small floor.
+                0.05 + 0.95 * (-std::f64::consts::LN_2 * age_days / 120.0).exp()
+            }
+            None => 0.5,
+        }
+    }
+
+    /// Hybrid associative memory retrieval over `memory_nodes`:
+    ///   1. FTS5 BM25 lexical seeds (AND first, then OR).
+    ///   2. Multi-hop spreading activation over `memory_edges` in the RAM graph.
+    ///   3. Confidence, usage and temporal decay scoring.
+    ///   4. Supersession penalty for nodes targeted by a `supersedes` edge.
+    ///
+    /// Returns ranked, deduplicated nodes with provenance tags (`sources`).
+    pub fn hybrid_search_memory_nodes(&self, query: &str, limit: usize) -> Result<Vec<RankedMemory>> {
+        let limit = limit.clamp(1, 100);
+        let now_secs = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        let inner = self.inner.lock().unwrap();
+        let root = inner.workspace_root.clone();
+
+        let mut seeds: Vec<(MemoryNodeRecord, usize)> = Vec::new();
+        if !query.trim().is_empty() {
+            for all_terms in [true, false] {
+                let Some(fts_query) = build_fts_query(query, all_terms) else {
+                    break;
+                };
+                let sql = "SELECT m.id, m.kind, m.title, m.content, m.error_context, m.solution,
+                                  m.confidence_score, m.touch_count, m.stale, m.stale_reason,
+                                  m.created_at, m.last_verified_at, m.tenant_id, m.workspace_root
+                           FROM memory_nodes m
+                           JOIN memory_nodes_fts f ON m.rowid = f.rowid
+                           WHERE memory_nodes_fts MATCH ?1
+                             AND m.tenant_id = ?2
+                             AND m.stale = 0
+                             AND (m.workspace_root = ?3 OR m.workspace_root = '')
+                           ORDER BY bm25(memory_nodes_fts, 4.0, 2.0, 1.0, 2.0), m.id DESC
+                           LIMIT ?4";
+                let ceiling = (limit * 3).clamp(10, 120) as i64;
+                if let Ok(mut stmt) = inner.sqlite.prepare(sql) {
+                    if let Ok(rows) = stmt.query_map(
+                        params![fts_query, self.tenant_id, root, ceiling],
+                        |row| Self::memory_node_from_row(row),
+                    ) {
+                        seeds = rows
+                            .flatten()
+                            .enumerate()
+                            .map(|(idx, node)| (node, idx))
+                            .collect();
+                    }
+                }
+                if !seeds.is_empty() {
+                    break;
+                }
+            }
+        }
+
+        if seeds.is_empty() {
+            return Ok(Vec::new());
+        }
+
+        let mut candidates: HashMap<String, RankedMemory> = HashMap::new();
+        for (idx, (node, _)) in seeds.iter().enumerate() {
+            let lexical = 1.0 / (1.0 + idx as f64);
+            let confidence = node.confidence_score.clamp(0.0, 1.0);
+            let recency = Self::recency_score(node, now_secs);
+            let usage = (node.touch_count.clamp(0, 10) as f64) / 10.0;
+            let score = 0.58 * lexical + 0.17 * confidence + 0.15 * recency + 0.10 * usage;
+            candidates.insert(
+                node.id.clone(),
+                RankedMemory {
+                    node: node.clone(),
+                    score,
+                    sources: vec!["fts5_bm25".to_string()],
+                    superseded: false,
+                },
+            );
+        }
+
+        // Multi-hop graph expansion from lexical seeds (max 2 hops, 0.6 decay per hop).
+        let mut neighbor_boost: HashMap<String, (f64, String)> = HashMap::new();
+        for (seed_node, _) in seeds.iter().take(limit.max(5)) {
+            let key = Self::make_entity_key(&GraphEntityType::Memory, &seed_node.id);
+            let Some(&start_idx) = inner.memory_index.get(&key) else {
+                continue;
+            };
+            let seed_score = candidates.get(&seed_node.id).map(|c| c.score).unwrap_or(0.3);
+            let mut visited: HashSet<NodeIndex> = HashSet::new();
+            visited.insert(start_idx);
+            let mut queue: VecDeque<(NodeIndex, usize, f64)> = VecDeque::new();
+            queue.push_back((start_idx, 0, 1.0));
+            while let Some((curr, depth, path_weight)) = queue.pop_front() {
+                if depth >= 2 {
+                    continue;
+                }
+                let next_depth = depth + 1;
+                let expand = |next_idx: NodeIndex,
+                              edge_weight: f64,
+                              edge_type: &MemoryEdgeType,
+                              direction: &str,
+                              neighbor_boost: &mut HashMap<String, (f64, String)>,
+                              visited: &mut HashSet<NodeIndex>,
+                              queue: &mut VecDeque<(NodeIndex, usize, f64)>| {
+                    let decay = 0.6_f64.powi((next_depth - 1) as i32);
+                    let eff = edge_weight.clamp(0.0, 1.0) * decay;
+                    if let Some(entity) = inner.memory_graph.node_weight(next_idx) {
+                        if entity.entity_type == GraphEntityType::Memory && !entity.stale {
+                            if !candidates.contains_key(&entity.id) && visited.insert(next_idx) {
+                                let boost = seed_score * path_weight * eff * 0.35;
+                                let source = format!("graph:{}:{}:{}", direction, next_depth, edge_type);
+                                neighbor_boost
+                                    .entry(entity.id.clone())
+                                    .and_modify(|(current, src)| {
+                                        if boost > *current {
+                                            *current = boost;
+                                            *src = source.clone();
+                                        }
+                                    })
+                                    .or_insert((boost, source));
+                                queue.push_back((next_idx, next_depth, path_weight * eff));
+                            }
+                        }
+                    }
+                };
+                for edge in inner
+                    .memory_graph
+                    .edges_directed(curr, petgraph::Direction::Outgoing)
+                {
+                    expand(
+                        edge.target(),
+                        edge.weight().weight,
+                        &edge.weight().edge_type,
+                        "out",
+                        &mut neighbor_boost,
+                        &mut visited,
+                        &mut queue,
+                    );
+                }
+                for edge in inner
+                    .memory_graph
+                    .edges_directed(curr, petgraph::Direction::Incoming)
+                {
+                    expand(
+                        edge.source(),
+                        edge.weight().weight,
+                        &edge.weight().edge_type,
+                        "in",
+                        &mut neighbor_boost,
+                        &mut visited,
+                        &mut queue,
+                    );
+                }
+            }
+        }
+
+        if !neighbor_boost.is_empty() {
+            if let Ok(mut stmt) = inner.sqlite.prepare(
+                "SELECT id, kind, title, content, error_context, solution,
+                        confidence_score, touch_count, stale, stale_reason,
+                        created_at, last_verified_at, tenant_id, workspace_root
+                 FROM memory_nodes
+                 WHERE id = ?1 AND tenant_id = ?2 AND stale = 0
+                   AND (workspace_root = ?3 OR workspace_root = '')",
+            ) {
+                for (id, (boost, source)) in &neighbor_boost {
+                    if let Ok(node) = stmt.query_row(
+                        params![id, self.tenant_id, root],
+                        |row| Self::memory_node_from_row(row),
+                    ) {
+                        let confidence = node.confidence_score.clamp(0.0, 1.0);
+                        let recency = Self::recency_score(&node, now_secs);
+                        let score = boost + 0.08 * confidence + 0.05 * recency;
+                        candidates.insert(
+                            id.clone(),
+                            RankedMemory {
+                                node,
+                                score,
+                                sources: vec![source.clone()],
+                                superseded: false,
+                            },
+                        );
+                    }
+                }
+            }
+        }
+
+        // Supersession penalty: memory node targeted by a `supersedes` edge is deprecated.
+        let mut superseded_ids: HashSet<String> = HashSet::new();
+        if let Ok(mut stmt) = inner.sqlite.prepare(
+            "SELECT source_id, target_id FROM memory_edges
+             WHERE edge_type = 'supersedes' AND target_type = 'memory' AND tenant_id = ?1",
+        ) {
+            if let Ok(rows) = stmt.query_map(params![self.tenant_id], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+            }) {
+                for (source_id, target_id) in rows.flatten() {
+                    if candidates.contains_key(&source_id) && candidates.contains_key(&target_id) {
+                        // Prefer the newer superseding memory when both are candidates.
+                        superseded_ids.insert(target_id);
+                    } else if candidates.contains_key(&target_id) {
+                        superseded_ids.insert(target_id);
+                    }
+                }
+            }
+        }
+
+        let mut ranked: Vec<RankedMemory> = candidates.into_values().collect();
+        for mem in ranked.iter_mut() {
+            if superseded_ids.contains(&mem.node.id) {
+                mem.score *= 0.35;
+                mem.superseded = true;
+                mem.sources.push("superseded".to_string());
+            }
+        }
+        ranked.sort_by(|a, b| {
+            b.score
+                .partial_cmp(&a.score)
+                .unwrap_or(std::cmp::Ordering::Equal)
+                .then_with(|| b.node.id.cmp(&a.node.id))
+        });
+
+        // Lightweight diversity filter: skip near-identical titles/content.
+        let mut selected: Vec<RankedMemory> = Vec::new();
+        let mut seen_exact: HashSet<String> = HashSet::new();
+        for item in ranked {
+            let fingerprint = format!(
+                "{}\n{}",
+                item.node.title.trim().to_lowercase(),
+                item.node.content.trim().to_lowercase()
+            );
+            if !seen_exact.insert(fingerprint) {
+                continue;
+            }
+            selected.push(item);
+            if selected.len() >= limit {
+                break;
+            }
+        }
+        Ok(selected)
     }
 
     /// Lista nodos de memoria aplicando filtros opcionales.

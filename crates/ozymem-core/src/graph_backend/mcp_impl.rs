@@ -4,6 +4,7 @@ use rusqlite::params;
 use crate::{FileGraphContext, GraphSummary, StoredFunction};
 use crate::mcp_common::McpBackend;
 use crate::graph_backend::types::{GraphBackend, LessonEntry, NeighborInfo};
+use crate::graph_backend::helpers::build_fts_query;
 
 #[async_trait::async_trait]
 impl McpBackend for GraphBackend {
@@ -258,46 +259,48 @@ impl McpBackend for GraphBackend {
         let inner = self.inner.lock().unwrap();
         let limit = (limit as i64).clamp(1, 100);
 
-        // Try FTS5 MATCH first; fall back to LIKE if query syntax is invalid
+        // FTS5 MATCH with sanitized, quoted terms (AND then OR); LIKE only as final fallback.
         let mut results = Vec::new();
-
-        // FTS5 with content-sync: query the lessons table joined with fts
         let tenant_id = &self.tenant_id;
         let root = inner.workspace_root.clone();
-        let (tenant_param, workspace_param, kind_clause) = match kind {
-            Some(_) => ("?4", "?5", "AND l.kind = ?3".to_string()),
-            None => ("?3", "?4", String::new()),
-        };
-        let sql = format!(
-            "SELECT l.id, l.file_path, l.symbol_name, l.error_context, l.solution, l.kind, l.created_at, COALESCE(l.stale,0), l.stale_reason, COALESCE(l.confidence_score, 1.0), COALESCE(l.touch_count, 0), COALESCE(l.last_verified_at, '')
-             FROM lessons l
-             JOIN lessons_fts fts ON l.id = fts.rowid
-             WHERE lessons_fts MATCH ?1 {}
-               AND l.stale = 0
-               AND l.tenant_id = {}
-               AND l.workspace_root = {}
-             ORDER BY bm25(lessons_fts, 2.0, 1.0, 3.0, 1.0)
-             LIMIT ?2", kind_clause, tenant_param, workspace_param
-        );
-
-        if kind.is_none() {
-            if let Ok(mut stmt) = inner.sqlite.prepare(&sql) {
-                if let Ok(rows) = stmt.query_map(params![query, limit, tenant_id, root], |row| {
-                    LessonEntry::from_row(row)
-                }) {
-                    for row in rows.flatten() {
-                        results.push(row);
-                    }
+        if !query.trim().is_empty() {
+            for all_terms in [true, false] {
+                let Some(fts_query) = build_fts_query(query, all_terms) else {
+                    break;
+                };
+                let (tenant_param, workspace_param, kind_clause) = match kind {
+                    Some(_) => ("?4", "?5", "AND l.kind = ?3".to_string()),
+                    None => ("?3", "?4", String::new()),
+                };
+                let sql = format!(
+                    "SELECT l.id, l.file_path, l.symbol_name, l.error_context, l.solution, l.kind, l.created_at, COALESCE(l.stale,0), l.stale_reason, COALESCE(l.confidence_score, 1.0), COALESCE(l.touch_count, 0), COALESCE(l.last_verified_at, '')
+                     FROM lessons l
+                     JOIN lessons_fts fts ON l.id = fts.rowid
+                     WHERE lessons_fts MATCH ?1 {}
+                       AND l.stale = 0
+                       AND l.tenant_id = {}
+                       AND l.workspace_root = {}
+                     ORDER BY bm25(lessons_fts, 2.0, 1.0, 3.0, 1.0)
+                     LIMIT ?2", kind_clause, tenant_param, workspace_param
+                );
+                if let Ok(mut stmt) = inner.sqlite.prepare(&sql) {
+                    let mapped = if let Some(k) = kind {
+                        stmt.query_map(params![fts_query, limit, k, tenant_id, root], |row| {
+                            LessonEntry::from_row(row)
+                        })
+                        .map(|rows| rows.flatten().collect::<Vec<_>>())
+                        .unwrap_or_default()
+                    } else {
+                        stmt.query_map(params![fts_query, limit, tenant_id, root], |row| {
+                            LessonEntry::from_row(row)
+                        })
+                        .map(|rows| rows.flatten().collect::<Vec<_>>())
+                        .unwrap_or_default()
+                    };
+                    results = mapped;
                 }
-            }
-        } else if let Some(k) = kind {
-            if let Ok(mut stmt) = inner.sqlite.prepare(&sql) {
-                if let Ok(rows) = stmt.query_map(params![query, limit, k, tenant_id, root], |row| {
-                    LessonEntry::from_row(row)
-                }) {
-                    for row in rows.flatten() {
-                        results.push(row);
-                    }
+                if !results.is_empty() {
+                    break;
                 }
             }
         }

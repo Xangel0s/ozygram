@@ -2,7 +2,7 @@ use crate::graph_backend::types::Inner;
 use anyhow::Result;
 use rusqlite::params;
 use std::path::Path;
-use crate::graph_backend::helpers::{detect_language, extract_prohibited_terms, now_ts, normalize_scope, normalize_topic_key, normalized_hash, default_project_name};
+use crate::graph_backend::helpers::{build_fts_query, detect_language, extract_prohibited_terms, now_ts, normalize_scope, normalize_topic_key, normalized_hash, default_project_name};
 use crate::graph_backend::types::{DriftAlert, GraphBackend, LessonEntry, ObservationEntry, OutboxEvent, PruneReport, PrunedLessonInfo};
 
 impl GraphBackend {
@@ -149,9 +149,52 @@ impl GraphBackend {
         let limit = (limit as i64).clamp(1, 100);
         let project = project.unwrap_or_else(|| default_project_name(&inner));
         let scope = normalize_scope(scope);
+        let type_filter = observation_type.unwrap_or("");
+
+        // 1. Indexed FTS5 path with BM25 ranking (observations_fts is trigger-synced).
+        if !query.trim().is_empty() {
+            for all_terms in [true, false] {
+                let Some(fts_query) = build_fts_query(query, all_terms) else {
+                    break;
+                };
+                let fts_sql = "SELECT o.id
+                    FROM observations o
+                    JOIN observations_fts f ON o.id = f.rowid
+                    WHERE observations_fts MATCH ?1
+                      AND o.tenant_id = ?2 AND o.project = ?3 AND o.scope = ?4
+                      AND o.deleted_at IS NULL
+                      AND (?5 = '' OR o.type = ?5)
+                    ORDER BY bm25(observations_fts, 4.0, 2.0, 1.0, 1.0, 1.0), o.id DESC
+                    LIMIT ?6";
+                let mut ids = Vec::new();
+                if let Ok(mut stmt) = inner.sqlite.prepare(fts_sql) {
+                    if let Ok(rows) = stmt.query_map(
+                        params![
+                            fts_query,
+                            self.tenant_id,
+                            project,
+                            scope,
+                            type_filter,
+                            limit
+                        ],
+                        |row| row.get::<_, i64>(0),
+                    ) {
+                        ids.extend(rows.flatten());
+                    }
+                }
+                if !ids.is_empty() {
+                    let mut out = Vec::with_capacity(ids.len());
+                    for id in ids {
+                        out.push(self.get_observation_locked(&inner, id)?);
+                    }
+                    return Ok(out);
+                }
+            }
+        }
+
+        // 2. Empty query or no FTS hits: chronological/LIKE fallback preserves prior behavior.
         let mut out = Vec::new();
         let like = format!("%{}%", query);
-        let type_filter = observation_type.unwrap_or("");
         let sql = "SELECT id FROM observations
             WHERE tenant_id = ?1 AND project = ?2 AND scope = ?3 AND deleted_at IS NULL
               AND (?4 = '' OR type = ?4)

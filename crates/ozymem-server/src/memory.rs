@@ -7,6 +7,14 @@ use std::sync::{Arc, Mutex};
 use crate::formatters::{format_lessons_list, format_observations_list};
 use crate::state::{error_response, notify_subscribed, ok_response, Notifier};
 
+fn clip_text(value: &str, max_chars: usize) -> String {
+    let mut out: String = value.chars().take(max_chars).collect();
+    if value.chars().count() > max_chars {
+        out.push_str("...");
+    }
+    out.replace(['\r', '\n'], " ")
+}
+
 pub async fn handle_memory_tool(
     id: Value,
     backend: &GraphBackend,
@@ -196,7 +204,16 @@ pub async fn handle_memory_tool(
                             ToolCallResult {
                                 content: vec![ContentBlock {
                                     kind: "text",
-                                    text: format_observations_list(&[obs]),
+                                    text: format!(
+                                        "[STATUS: SAVED] #{} [{}] {}\ncontent: {}\nproject: {}/{} topic: {}",
+                                        obs.id,
+                                        obs.observation_type,
+                                        obs.title,
+                                        clip_text(&obs.content, 400),
+                                        obs.project,
+                                        obs.scope,
+                                        obs.topic_key.as_deref().unwrap_or("-")
+                                    ),
                                 }],
                                 is_error: None,
                             }
@@ -549,67 +566,224 @@ pub async fn handle_memory_tool(
                                 .arguments
                                 .get("limit")
                                 .and_then(Value::as_u64)
-                                .unwrap_or(10) as usize;
+                                .unwrap_or(10)
+                                .clamp(1, 50) as usize;
+                            let max_tokens = tool_call
+                                .arguments
+                                .get("max_tokens")
+                                .and_then(Value::as_u64)
+                                .unwrap_or(900)
+                                .clamp(150, 8000) as usize;
                             let project =
                                 tool_call.arguments.get("project").and_then(Value::as_str);
                             let scope =
                                 tool_call.arguments.get("scope").and_then(Value::as_str);
-                            let observation_type = if tool_call.arguments.contains_key("kind") {
-                                Some(kind)
-                            } else {
-                                None
-                            };
+                            let kind_filter =
+                                tool_call.arguments.get("kind").and_then(Value::as_str);
 
                             let obs = backend.search_observations(
                                 query,
                                 project,
                                 scope,
-                                observation_type,
+                                kind_filter,
                                 limit,
                             ).unwrap_or_default();
 
                             let lessons = backend
-                                .search_lessons(query, Some(kind), limit)
+                                .search_lessons(query, kind_filter, limit)
                                 .await
                                 .unwrap_or_default();
 
-                            let text = if !obs.is_empty() || !lessons.is_empty() {
-                                let mut out = String::new();
-                                if !obs.is_empty() {
-                                    out.push_str(&format_observations_list(&obs));
-                                }
-                                if !lessons.is_empty() {
-                                    if !out.is_empty() {
-                                        out.push_str("\n\n=== LESSONS & GOTCHAS ===\n");
+                            // Associative memory-node retrieval (FTS5 + graph spreading + decay).
+                            let memory_nodes = if !query.trim().is_empty() {
+                                backend
+                                    .hybrid_search_memory_nodes(query, limit)
+                                    .unwrap_or_default()
+                                    .into_iter()
+                                    .filter(|m| !m.node.id.starts_with("legacy_lesson_"))
+                                    .collect::<Vec<_>>()
+                            } else {
+                                Vec::new()
+                            };
+
+                            // Semantic candidates are fused with lexical hits, not used only as a fallback.
+                            let semantic = if !query.trim().is_empty() {
+                                backend.similar_lessons(query, limit, 0.40).unwrap_or_default()
+                            } else {
+                                Vec::new()
+                            };
+
+                            // Build a fused candidate list using Reciprocal Rank Fusion (RRF).
+                            // Each source contributes independently; duplicate lessons sum their ranks.
+                            #[derive(Debug)]
+                            enum Candidate {
+                                Observation(ozymem_core::graph_backend::ObservationEntry),
+                                Lesson {
+                                    lesson: ozymem_core::graph_backend::LessonEntry,
+                                    semantic_score: f64,
+                                },
+                                MemoryNode(ozymem_core::graph_backend::RankedMemory),
+                            }
+                            struct Fused {
+                                candidate: Candidate,
+                                score: f64,
+                                sources: Vec<String>,
+                            }
+                            let mut fused: Vec<Fused> = Vec::new();
+                            let rrf_k = 60.0_f64;
+                            let use_rrf_scale = 80.0_f64; // Keeps RRF scores comparable to [0,1] node scores.
+                            for (rank, entry) in obs.iter().enumerate() {
+                                fused.push(Fused {
+                                    candidate: Candidate::Observation(entry.clone()),
+                                    score: (1.0 / (rrf_k + rank as f64 + 1.0)) * use_rrf_scale * 0.8,
+                                    sources: vec!["fts5_bm25".to_string()],
+                                });
+                            }
+                            let mut lesson_positions: std::collections::HashMap<i64, usize> = std::collections::HashMap::new();
+                            for (rank, entry) in lessons.iter().enumerate() {
+                                let score = (1.0 / (rrf_k + rank as f64 + 1.0)) * use_rrf_scale;
+                                lesson_positions.insert(entry.id, fused.len());
+                                fused.push(Fused {
+                                    candidate: Candidate::Lesson {
+                                        lesson: entry.clone(),
+                                        semantic_score: 0.0,
+                                    },
+                                    score,
+                                    sources: vec!["fts5_bm25".to_string()],
+                                });
+                            }
+                            for (rank, sim) in semantic.iter().enumerate() {
+                                if let Some(&idx) = lesson_positions.get(&sim.lesson.id) {
+                                    fused[idx].score += (1.0 / (rrf_k + rank as f64 + 1.0)) * use_rrf_scale;
+                                    if let Candidate::Lesson { semantic_score, .. } = &mut fused[idx].candidate {
+                                        *semantic_score = sim.score as f64;
                                     }
-                                    out.push_str(&format_lessons_list(&lessons));
-                                }
-                                out
-                            } else if !query.is_empty() {
-                                // Semantic similarity fallback across embeddings
-                                if let Ok(sim_lessons) = backend.similar_lessons(query, limit, 0.40) {
-                                    if !sim_lessons.is_empty() {
-                                        let mut out = format!("[STATUS: ACTIVE] No direct FTS matches, but found {} semantically related memories for '{query}':\n", sim_lessons.len());
-                                        for (i, sl) in sim_lessons.iter().enumerate() {
-                                            out.push_str(&format!(
-                                                "{}. [score {:.3}] [{}] {} :: {}\n   {}\n",
-                                                i + 1,
-                                                sl.score,
-                                                sl.lesson.kind,
-                                                sl.lesson.file_path,
-                                                sl.lesson.symbol_name,
-                                                sl.lesson.solution
-                                            ));
-                                        }
-                                        out
-                                    } else {
-                                        "No entries found.".to_string()
+                                    if !fused[idx].sources.iter().any(|s| s == "vector_semantic") {
+                                        fused[idx].sources.push("vector_semantic".to_string());
                                     }
                                 } else {
-                                    "No entries found.".to_string()
+                                    lesson_positions.insert(sim.lesson.id, fused.len());
+                                    fused.push(Fused {
+                                        candidate: Candidate::Lesson {
+                                            lesson: sim.lesson.clone(),
+                                            semantic_score: sim.score as f64,
+                                        },
+                                        score: (1.0 / (rrf_k + rank as f64 + 1.0)) * use_rrf_scale,
+                                        sources: vec!["vector_semantic".to_string()],
+                                    });
                                 }
-                            } else {
+                            }
+                            for mem in memory_nodes {
+                                fused.push(Fused {
+                                    candidate: Candidate::MemoryNode(mem),
+                                    score: 0.0,
+                                    sources: Vec::new(),
+                                });
+                            }
+
+                            let mut seen_ids: std::collections::HashSet<String> =
+                                std::collections::HashSet::new();
+                            for item in fused.iter_mut() {
+                                match &mut item.candidate {
+                                    Candidate::Observation(o) => {
+                                        seen_ids.insert(format!("obs:{}", o.id));
+                                    }
+                                    Candidate::Lesson { lesson, .. } => {
+                                        if !seen_ids.insert(format!("lesson:{}", lesson.id)) {
+                                            item.score = 0.0;
+                                        }
+                                    }
+                                    Candidate::MemoryNode(mem) => {
+                                        item.score = mem.score;
+                                        item.sources = mem.sources.clone();
+                                    }
+                                }
+                            }
+                            fused.retain(|f| {
+                                if let Candidate::MemoryNode(mem) = &f.candidate {
+                                    // Superseded nodes stay visible only when no better alternative.
+                                    !mem.superseded
+                                } else {
+                                    true
+                                }
+                            });
+                            fused.sort_by(|a, b| {
+                                b.score
+                                    .partial_cmp(&a.score)
+                                    .unwrap_or(std::cmp::Ordering::Equal)
+                            });
+
+                            let budget_chars = max_tokens.saturating_mul(4);
+                            let mut out = String::new();
+                            let mut emitted = 0usize;
+                            let mut truncated = false;
+                            for item in fused.iter() {
+                                if item.score <= 0.0 {
+                                    continue;
+                                }
+                                let line = match &item.candidate {
+                                    Candidate::Observation(o) => format!(
+                                        "{}. [score {:.2}] [obs:{}] {} — {}\n",
+                                        emitted + 1,
+                                        item.score,
+                                        o.observation_type,
+                                        o.title,
+                                        clip_text(&o.content, 220)
+                                    ),
+                                    Candidate::Lesson { lesson, .. } => {
+                                        let stale = if lesson.stale != 0 {
+                                            format!(
+                                                " [ALERT: STALE_MEMORY: {}]",
+                                                lesson.stale_reason.as_deref().unwrap_or("unknown")
+                                            )
+                                        } else {
+                                            String::new()
+                                        };
+                                        format!(
+                                            "{}. [score {:.2}] [{}]{} {}::{} — {}\n   sources: {}\n",
+                                            emitted + 1,
+                                            item.score,
+                                            lesson.kind,
+                                            stale,
+                                            lesson.file_path,
+                                            lesson.symbol_name,
+                                            clip_text(&lesson.solution, 220),
+                                            item.sources.join("+")
+                                        )
+                                    }
+                                    Candidate::MemoryNode(mem) => format!(
+                                        "{}. [score {:.2}] [{}] {} — {}\n   sources: {}\n",
+                                        emitted + 1,
+                                        item.score,
+                                        mem.node.kind,
+                                        mem.node.title,
+                                        clip_text(&mem.node.content, 220),
+                                        item.sources.join("+")
+                                    ),
+                                };
+                                if !out.is_empty() && out.len() + line.len() > budget_chars {
+                                    truncated = true;
+                                    break;
+                                }
+                                out.push_str(&line);
+                                emitted += 1;
+                                if emitted >= limit {
+                                    break;
+                                }
+                            }
+                            let text = if emitted == 0 {
                                 "No entries found.".to_string()
+                            } else {
+                                let mut header = format!(
+                                    "[STATUS: ACTIVE] Hybrid memory results for '{}' ({} shown, sources fused by RRF: fts5_bm25/vector_semantic/graph)\n",
+                                    clip_text(query, 80),
+                                    emitted
+                                );
+                                if truncated {
+                                    header.push_str("[NOTE: output capped by token budget; narrow query or raise max_tokens]\n");
+                                }
+                                header.push_str(&out);
+                                header
                             };
 
                             ToolCallResult {

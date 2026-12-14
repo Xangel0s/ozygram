@@ -140,6 +140,17 @@ fn default_tenant() -> String {
     "local".to_string()
 }
 
+/// A memory node ranked by hybrid retrieval (FTS5 BM25 + graph expansion +
+/// confidence + recency + usage, with supersession penalty).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RankedMemory {
+    pub node: MemoryNodeRecord,
+    pub score: f64,
+    pub sources: Vec<String>,
+    #[serde(default)]
+    pub superseded: bool,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MemoryEdgeRecord {
     pub source_type: GraphEntityType,
