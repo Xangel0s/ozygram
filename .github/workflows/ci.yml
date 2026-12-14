@@ -6,15 +6,21 @@ on:
   pull_request:
     branches: [ main ]
 
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 env:
   CARGO_TERM_COLOR: always
   PYTHONPATH: python/ozy-brain
   OZYMEM_DISABLE_AUTO_DOWNLOAD: "1"
+  OZYMEM_DISABLE_WATCHER: "1"
 
 jobs:
   python-tests:
     name: Python Brain Tests & Quality Eval
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
 
@@ -34,9 +40,13 @@ jobs:
       - name: Run Ozy Brain Evaluation Harness
         run: python python/ozy-brain/tests/eval.py
 
+      - name: Verify Evidence Claims Gate
+        run: python scripts/verify_evidence_claims.py
+
   rust-matrix:
     name: Rust Check & Test (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:

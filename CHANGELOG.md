@@ -4,6 +4,24 @@ All notable changes to Ozygram will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.2] - 2026-12-14
+
+### Added
+- **Evidence-first token and latency harness (`scripts/bench_evidence.py`, `scripts/test_token_budget.py`)**: real `tiktoken` measurement (no `chars/4` estimates), fixed per-turn budget regression tests, committed `evidence_baseline.json` / `evidence_after.json` / `evidence_comparison.md`.
+- **Hybrid associative memory retrieval**: FTS5 BM25 for observations and lessons, safe quoted FTS query builder, 2-hop graph spreading activation, confidence/recency/usage scoring, supersession and contradiction ranking with provenance tags, plus adaptive `max_tokens` output budget.
+- **Canonical memory sync and outbox bridge**: schema v6 migration with `.bak` snapshot, bidirectional Markdown sync keyed by lesson id + content hash with conflict detection and tombstone deletion, durable JSONL outbox bridge for ChromaDB/Postgres/Git notes, Python bridge consumer, and `ozy_memory(action="sync_all")`.
+- **Typed `contradicts` edge**: schema CHECK migration and ranking penalty/alert badge for contradictory memories.
+- **Quantized lesson vector cache**: int8 symmetric cache with exact f32 top-K rescoring and trigger-backed invalidation, plus 10k-vector benchmark and tests.
+- **Agent E2E benchmark harness**: `bench/agent_e2e/run_bench.py` with frozen tasks, hidden tests, native/ozygram arms, dry-run and live command adapter modes, plus `scripts/verify_evidence_claims.py` gate.
+
+### Fixed
+- **`full_scan` mutex deadlock**: released the SQLite/graph mutex before the 100-file batch commit checkpoint, unblocking real-project E2E tests and CI Rust test jobs on repositories with 100+ files.
+- Cleaned unverified performance claims from README/INDEX/AUDIT docs and aligned README version/schema evidence numbers.
+
+### Changed
+- Trimmed canonical tool schema fast path and cached telemetry duplicate detection / schema initialization (reduced fixed context cost; see `docs/AUDIT_AND_EVIDENCE.md`).
+- Workspace version bumped to `0.3.2`; Python brain package to `0.2.6`.
+
 ## [0.2.3] - 2026-10-31
 
 ### Added

@@ -7,7 +7,7 @@ All numbers below were measured in this repository with `scripts/bench_evidence.
 
 ## 1. Baseline (before changes)
 
-- Workspace: `ozygram` Rust workspace `0.3.1`, 4 crates (`ozymem-parser`, `ozymem-core`, `ozymem-cli`, `ozymem-server`) plus Python brain `python/ozy-brain`.
+- Workspace: `ozygram` Rust workspace `0.3.1` at baseline (bumped to `0.3.2` for the release), 4 crates (`ozymem-parser`, `ozymem-core`, `ozymem-cli`, `ozymem-server`) plus Python brain `python/ozy-brain`.
 - Working tree was clean at commit `6034c38` before edits.
 - Fixed per-turn context cost:
   - `AGENTS.md`: 32,316 bytes, **8,488 tokens** (`cl100k_base`) / 8,247 (`o200k_base`).

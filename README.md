@@ -4,7 +4,7 @@
 
 ### *Persistent Cognitive Memory, AST Code Graph & Autonomous Self-Improvement for AI Coding Agents*
 
-[![Release](https://img.shields.io/badge/Version-0.3.1-blueviolet?style=for-the-badge&logo=github)](https://github.com/Xangel0s/ozygram/releases)
+[![Release](https://img.shields.io/badge/Version-0.3.2-blueviolet?style=for-the-badge&logo=github)](https://github.com/Xangel0s/ozygram/releases)
 [![Rust Native](https://img.shields.io/badge/Engine-Rust_Native-orange?style=for-the-badge&logo=rust)](crates/ozymem-core)
 [![Tests](https://img.shields.io/badge/Tests-Rust_%2B_Python-informational?style=for-the-badge)](docs/AUDIT_AND_EVIDENCE.md)
 [![Evidence](https://img.shields.io/badge/Token_Cost-Measured_(tiktoken)-blue?style=for-the-badge)](docs/AUDIT_AND_EVIDENCE.md)
