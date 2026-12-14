@@ -1222,11 +1222,14 @@ pub fn format_simulation_result(sim: &ozymem_core::graph_backend::types::Simulat
     out
 }
 
-/// Compact tool outputs exceeding token budget (~3,500 tokens / 14,000 characters).
-/// Persists the raw payload to `.ozymem/blobs/<short_hash>.txt` and replaces the text
-/// with a summarized preview (head 40 lines, tail 10 lines) and an `ozymem://blob/<hash>` pointer.
-/// Resolves the context preservation threshold in characters.
-/// Defaults to 4,000 (~1,000 tokens), configurable via `OZYMEM_COMPACT_THRESHOLD_CHARS`.
+/// Resolves the runtime character threshold for output compaction.
+/// Defaults to 4,000 characters (roughly 1,000 tokens under a chars/4 estimate),
+/// configurable via `OZYMEM_COMPACT_THRESHOLD_CHARS`.
+///
+/// Payloads above the threshold are persisted to `.ozymem/blobs/<short_hash>.txt`
+/// and replaced by a summary preview (head 40 lines, tail 10 lines) plus an
+/// `ozymem://blob/<hash>` pointer. Real token measurements for evidence live in
+/// `scripts/bench_evidence.py` (tiktoken), not in this runtime heuristic.
 pub fn get_compact_threshold() -> usize {
     std::env::var("OZYMEM_COMPACT_THRESHOLD_CHARS")
         .ok()
@@ -1357,7 +1360,7 @@ mod tests {
         std::fs::create_dir_all(&temp_dir).unwrap();
         let project_path = temp_dir.to_str().unwrap();
 
-        // Create a large payload > 14,000 chars
+        // Create a large payload above the compact threshold
         let mut large_text = String::with_capacity(20_000);
         for i in 1..=600 {
             large_text.push_str(&format!("Line {}: sample data content exceeding token limits\n", i));

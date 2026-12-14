@@ -15,8 +15,9 @@ use serde::Serialize;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::cell::Cell;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock};
 
 use ozymem_core::mcp_common;
 
@@ -85,11 +86,31 @@ pub fn db_path_for_root(project_root: Option<&str>) -> PathBuf {
     root.join(".ozymem").join(TELEMETRY_DB_FILE)
 }
 
+fn schema_initialized(path: &Path) -> bool {
+    static INITIALIZED: OnceLock<Mutex<HashSet<PathBuf>>> = OnceLock::new();
+    let set = INITIALIZED.get_or_init(|| Mutex::new(HashSet::new()));
+    let mut guard = match set.lock() {
+        Ok(g) => g,
+        Err(poisoned) => poisoned.into_inner(),
+    };
+    let key = path.to_path_buf();
+    if guard.contains(&key) {
+        return false;
+    }
+    guard.insert(key);
+    true
+}
+
 fn open_conn(path: &Path) -> Option<Connection> {
     if let Some(parent) = path.parent() {
         let _ = std::fs::create_dir_all(parent);
     }
     let conn = Connection::open(path).ok()?;
+    // DDL/PRAGMA setup runs once per database path per process; hot calls only touch WAL pragmas.
+    if !schema_initialized(path) {
+        let _ = conn.execute_batch("PRAGMA busy_timeout=2000;");
+        return Some(conn);
+    }
     let _ = conn.execute_batch(
         "PRAGMA journal_mode=WAL;
          PRAGMA synchronous=NORMAL;
@@ -195,27 +216,43 @@ fn canonical_json(value: &Value) -> Value {
     }
 }
 
+#[derive(Clone, Copy)]
+struct RecentCall {
+    ts_ms: i64,
+    output_tokens: i64,
+    is_error: bool,
+}
+
+fn recent_key(project_root: Option<&str>, tool: &str, action: &str, args_hash: &str) -> String {
+    format!("{}|{}|{}|{}|{}", project_root.unwrap_or(""), session_id(), tool, action, args_hash)
+}
+
+fn recent_calls() -> &'static Mutex<HashMap<String, RecentCall>> {
+    static RECENT: OnceLock<Mutex<HashMap<String, RecentCall>>> = OnceLock::new();
+    RECENT.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
 /// True when the same tool+action+args was already executed with meaningful output
 /// within the recent loop-breaker window (120s) in this session.
+///
+/// Uses the process-local recent-call cache so duplicate detection does not open
+/// SQLite on every tool call.
 pub fn was_called_before(
     project_root: Option<&str>,
     tool: &str,
     action: &str,
     args_hash: &str,
 ) -> bool {
-    let cutoff_ms = now_ms().saturating_sub(120_000);
-    with_conn(project_root, |conn| {
-        conn.query_row(
-            "SELECT EXISTS(SELECT 1 FROM mcp_telemetry_log \
-             WHERE session_id = ?1 AND tool = ?2 AND action = ?3 AND args_hash = ?4 \
-             AND ts_ms >= ?5 AND is_error = 0 AND output_tokens > 30)",
-            params![session_id(), tool, action, args_hash, cutoff_ms],
-            |row| row.get::<_, i64>(0),
-        )
-        .unwrap_or(0)
-            != 0
-    })
-    .unwrap_or(false)
+    let now = now_ms();
+    let cutoff_ms = now.saturating_sub(120_000);
+    let key = recent_key(project_root, tool, action, args_hash);
+    let map = match recent_calls().lock() {
+        Ok(g) => g,
+        Err(poisoned) => poisoned.into_inner(),
+    };
+    map.get(&key)
+        .map(|entry| entry.ts_ms >= cutoff_ms && !entry.is_error && entry.output_tokens > 30)
+        .unwrap_or(false)
 }
 
 /// Inserts a prefix warning so the agent stops looping on an identical query.
@@ -280,6 +317,31 @@ pub struct CallRecord<'a> {
 
 /// Persists one tool call. Silent on failure by design.
 pub fn record_call(record: &CallRecord<'_>) {
+    let now = now_ms();
+    {
+        let key = recent_key(
+            record.project_root,
+            record.tool,
+            record.action,
+            record.args_hash,
+        );
+        let mut map = match recent_calls().lock() {
+            Ok(g) => g,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        if map.len() > 512 {
+            let cutoff = now.saturating_sub(120_000);
+            map.retain(|_, entry| entry.ts_ms >= cutoff);
+        }
+        map.insert(
+            key,
+            RecentCall {
+                ts_ms: now,
+                output_tokens: record.output_tokens,
+                is_error: record.is_error,
+            },
+        );
+    }
     with_conn(record.project_root, |conn| {
         let _ = conn.execute(
             "INSERT INTO mcp_telemetry_log \
@@ -288,7 +350,7 @@ pub fn record_call(record: &CallRecord<'_>) {
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
             params![
                 now_iso(),
-                now_ms(),
+                now,
                 session_id(),
                 record.tool,
                 record.action,
@@ -540,6 +602,52 @@ mod tests {
         let a: Value = serde_json::from_str(r#"{"b":1,"a":{"d":2,"c":[1,2]}}"#).unwrap();
         let b: Value = serde_json::from_str(r#"{"a":{"c":[1,2],"d":2},"b":1}"#).unwrap();
         assert_eq!(canonical_json(&a), canonical_json(&b));
+    }
+
+    #[test]
+    fn recent_call_cache_detects_duplicates() {
+        let dir = std::env::temp_dir().join(format!(
+            "ozymem_telemetry_cache_test_{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let root = dir.to_string_lossy().to_string();
+        let tool = "ozy_test_recent_cache";
+        let action = "duplicate_check";
+        let hash = "hash-cache-test";
+        assert!(!was_called_before(Some(&root), tool, action, hash));
+        record_call(&CallRecord {
+            project_root: Some(&root),
+            tool,
+            action,
+            args_hash: hash,
+            input_tokens: 1,
+            output_tokens: 120,
+            raw_output_tokens: 120,
+            latency_ms: 1,
+            is_repeated: false,
+            is_error: false,
+        });
+        assert!(was_called_before(Some(&root), tool, action, hash));
+        // Small or failed outputs must not trigger the loop breaker.
+        let small_tool = "ozy_test_recent_cache_small";
+        record_call(&CallRecord {
+            project_root: Some(&root),
+            tool: small_tool,
+            action,
+            args_hash: hash,
+            input_tokens: 1,
+            output_tokens: 5,
+            raw_output_tokens: 5,
+            latency_ms: 1,
+            is_repeated: false,
+            is_error: false,
+        });
+        assert!(!was_called_before(Some(&root), small_tool, action, hash));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

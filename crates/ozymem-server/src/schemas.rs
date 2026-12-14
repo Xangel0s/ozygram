@@ -3,10 +3,176 @@ use serde_json::{json, Value};
 use crate::tools::mark_legacy_tools_deprecated;
 use crate::state::ok_response;
 
+/// Compact canonical workflow schema (6 meta-tools) served by default.
+/// Kept as a dedicated fast path so legacy tool definitions are not constructed
+/// or serialized on every `tools/list` request.
+fn canonical_tool_definitions() -> Vec<mcp_common::ToolDefinition> {
+    vec![
+        mcp_common::ToolDefinition {
+            name: "ozy_refactor".into(),
+            description: "Simulate (RAM, default) or apply an AST patch with blast radius and contract checks.".into(),
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "file_path": { "type": "string" },
+                    "target_code": { "type": "string" },
+                    "replacement": { "type": "string" },
+                    "target_symbol": { "type": "string" },
+                    "candidate_code": { "type": "string" },
+                    "action": { "type": "string", "enum": ["simulate", "apply"], "default": "simulate" },
+                    "max_hops": { "type": "integer", "default": 2 }
+                },
+                "required": ["file_path"]
+            }),
+        },
+        mcp_common::ToolDefinition {
+            name: "ozy_explore".into(),
+            description: "AST contracts, symbols, indexed search and dependency impact.".into(),
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "file_path": { "type": "string" },
+                    "project_path": { "type": "string" },
+                    "action": { "type": "string", "enum": ["contracts", "view", "impact", "symbol", "tree", "summary", "search", "route", "capability_map", "spec"], "default": "contracts" },
+                    "symbol_name": { "type": "string" },
+                    "query": { "type": "string" },
+                    "initiative": { "type": "string" },
+                    "module": { "type": "string" },
+                    "objective": { "type": "string" },
+                    "start_line": { "type": "integer" },
+                    "end_line": { "type": "integer" },
+                    "max_matches": { "type": "integer", "default": 30 },
+                    "depth": { "type": "integer", "default": 2 }
+                }
+            }),
+        },
+        mcp_common::ToolDefinition {
+            name: "ozy_plan".into(),
+            description: "Topological plan, key contracts and blast radius for multi-module work.".into(),
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "goal": { "type": "string" },
+                    "file_path": { "type": "string" },
+                    "project": { "type": "string" },
+                    "max_tokens": { "type": "integer", "default": 4000 },
+                    "multi_agent": { "type": "boolean", "default": false },
+                    "critique_role": { "type": "string", "enum": ["architect", "security_critic", "code_reviewer", "test_engineer"] }
+                },
+                "required": ["goal"],
+                "additionalProperties": false
+            }),
+        },
+        mcp_common::ToolDefinition {
+            name: "ozy_memory".into(),
+            description: "Git-first memory: search (hybrid FTS/vector/graph), save, sync and export.".into(),
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "action": { "type": "string", "enum": ["search", "save", "file", "symbol", "recent", "similar", "get", "timeline", "sync_markdown", "export_git_notes", "import_git_notes"], "default": "search" },
+                    "commit_ref": { "type": "string" },
+                    "note_ref": { "type": "string" },
+                    "kind": { "type": "string", "enum": ["lesson", "decision", "convention", "gotcha", "module_rule", "architecture", "bugfix", "pattern", "config", "discovery", "learning", "session_summary"] },
+                    "session_id": { "type": "string" },
+                    "project": { "type": "string" },
+                    "directory": { "type": "string" },
+                    "scope": { "type": "string", "enum": ["project", "personal"], "default": "project" },
+                    "topic_key": { "type": "string" },
+                    "title": { "type": "string" },
+                    "id": { "type": "integer" },
+                    "query": { "type": "string" },
+                    "file_path": { "type": "string" },
+                    "symbol_name": { "type": "string" },
+                    "context": { "type": "string" },
+                    "content": { "type": "string" },
+                    "before": { "type": "integer", "default": 5 },
+                    "after": { "type": "integer", "default": 5 },
+                    "limit": { "type": "integer", "default": 10 },
+                    "max_tokens": { "type": "integer", "default": 1200 },
+                    "min_score": { "type": "number", "default": 0.5 }
+                },
+                "additionalProperties": false
+            }),
+        },
+        mcp_common::ToolDefinition {
+            name: "ozy_doctor".into(),
+            description: "Diagnostics: status, syntax, code, migrations, templates, excel_data, scaffold_lab.".into(),
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "action": { "type": "string", "enum": ["status", "audit_migrations", "code", "templates", "excel_data", "scaffold_lab", "syntax"], "default": "status" },
+                    "format": { "type": "string", "enum": ["text", "json"], "default": "text" },
+                    "path": { "type": "string" },
+                    "file_path": { "type": "string" },
+                    "migrations_path": { "type": "string" },
+                    "scope": { "type": "string" },
+                    "source_module": { "type": "string" },
+                    "target_module": { "type": "string" },
+                    "module_code": { "type": "string" },
+                    "module_title": { "type": "string" },
+                    "dry_run": { "type": "boolean", "default": false },
+                    "force": { "type": "boolean", "default": false },
+                    "auto_fix": { "type": "boolean", "default": false },
+                    "min_duplicate_lines": { "type": "integer", "default": 6 },
+                    "max_findings": { "type": "integer", "default": 20 },
+                    "max_rows": { "type": "integer", "default": 10 },
+                    "max_text_len": { "type": "integer", "default": 50 }
+                },
+                "additionalProperties": false
+            }),
+        },
+        mcp_common::ToolDefinition {
+            name: "ozy_read_blob".into(),
+            description: "Read paginated slices from compacted outputs in .ozymem/blobs/.".into(),
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "blob_id": { "type": "string" },
+                    "offset": { "type": "integer", "default": 0 },
+                    "limit": { "type": "integer", "default": 200 }
+                },
+                "required": ["blob_id"],
+                "additionalProperties": false
+            }),
+        },
+    ]
+}
+
 pub fn handle_tools_list(
     id: Value,
     request: &mcp_common::JsonRpcRequest,
 ) -> anyhow::Result<Option<mcp_common::JsonRpcResponse>> {
+            // Fast path: default canonical mode must not build or serialize the legacy schema catalog.
+            let env_flag = |name: &str| {
+                std::env::var(name)
+                    .map(|v| matches!(v.as_str(), "1" | "true" | "TRUE" | "yes" | "YES"))
+                    .unwrap_or(false)
+            };
+            let show_legacy = env_flag("OZYMEM_SHOW_LEGACY_TOOLS");
+            let expose_all = env_flag("OZYMEM_EXPOSE_ALL_TOOLS")
+                || request
+                    .params
+                    .as_ref()
+                    .and_then(|p| p.get("all"))
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
+            let minimal_mode = std::env::var("OZY_MINIMAL_MCP")
+                .or_else(|_| std::env::var("OZYMEM_MINIMAL_TOOLS"))
+                .map(|v| matches!(v.as_str(), "1" | "true" | "TRUE" | "yes" | "YES"))
+                .unwrap_or(false);
+            if !show_legacy && !expose_all && !minimal_mode {
+                let visible = canonical_tool_definitions();
+                let total = visible.len();
+                let result_value = serde_json::to_value(mcp_common::ToolListResult {
+                    tools: visible,
+                    next_cursor: None,
+                })?;
+                let schema_chars = serde_json::to_string(&result_value)
+                    .map(|s| s.len())
+                    .unwrap_or(0);
+                crate::telemetry::record_schema_snapshot(None, "canonical", total, schema_chars);
+                return Ok(Some(ok_response(id, result_value)));
+            }
             let tools = vec![
                 mcp_common::ToolDefinition {
                     name: "ozy_refactor",

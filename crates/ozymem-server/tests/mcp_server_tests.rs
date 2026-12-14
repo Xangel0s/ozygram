@@ -5583,7 +5583,8 @@ def build_formato_filename(muestra, codigo, nombre):
             params: Some(json!({
                 "name": "ozy_plan",
                 "arguments": {
-                    "goal": "Refactor compute algorithm and update web UI"
+                    "goal": "Refactor compute algorithm and update web UI",
+                    "multi_agent": true
                 }
             })),
         };
