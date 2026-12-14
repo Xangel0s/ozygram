@@ -6,6 +6,11 @@ Welcome to the official, modular documentation for **Ozygram**, the persistent c
 
 ## [DOCUMENTATION DIRECTORY]
 
+### 0. [Audit & Measured Evidence (`docs/AUDIT_AND_EVIDENCE.md`)](AUDIT_AND_EVIDENCE.md)
+- Reproducible `tiktoken` measurements for fixed per-turn cost and tool outputs (AHORA vs DESPUES).
+- Memory map (SQLite/FTS/graph/Markdown/Git notes/ChromaDB/Postgres/DuckDB) and hybrid associative retrieval quality.
+- Scope notes, honest limitations, and pending work. Prefer this report over historical percentage claims.
+
 ### 1. [Tri-Hybrid Architecture & Outbox (`docs/architecture.md`)](architecture.md)
 - Tri-Hybrid Complementary Learning Systems 2.0 (CLS 2.0):
   - **L1 SQLite WAL**: Sub-millisecond (< 1ms) threat cache and local transactional outbox.
@@ -56,7 +61,7 @@ Welcome to the official, modular documentation for **Ozygram**, the persistent c
 - Setup guide for Antigravity IDE, Claude Code, Cursor, Windsurf, and VS Code.
 - Complete catalog of 30+ MCP tools: memory, code graph, cognitive brain, diagnostics, and code health.
 - MCP Resources (`ozymem://summary`, `recent-lessons`, etc.) and dynamic resource subscriptions.
-- **Autonomous Agent Precedence & Zero-Prompting Setup**: 2-tier cognitive interception protocol and the 23m vs. 4m benchmark.
+- **Autonomous Agent Precedence & Zero-Prompting Setup**: 2-tier cognitive interception protocol (end-to-end agent-velocity benchmark pending; see `AUDIT_AND_EVIDENCE.md`).
 
 ### 8. [High-Performance Tooling ("The Dream Team") (`docs/dream-team-tools.md`)](dream-team-tools.md)
 - `tgrep` integration (Microsoft): Sub-millisecond trigram regex search across large monorepos.
@@ -76,7 +81,7 @@ Welcome to the official, modular documentation for **Ozygram**, the persistent c
 - Catálogo de comandos CLI de terminal (`ozymem dream status|shadow|run|diagnose|tree` y `ozymem doctor`).
 - Análisis de la dualidad de Dream-RSI: MCTS en RAM (Copy-on-Write) vs. Consolidación Offline (Sleep Replay).
 - Doble nivel de aislamiento y sandboxing (`SANDBOX_INVARIANT_COW_RAM_ONLY` y `EphemeralWorktree`).
-- **Automatización Fluida y Zero-Prompting (23 min vs. 4 min)**: Intercepción cognitiva de 2 niveles, plantillas de cabecera para `AGENTS.md`, y matriz de decisión interna.
+- **Automatización Fluida y Zero-Prompting**: Intercepción cognitiva de 2 niveles, plantillas de cabecera para `AGENTS.md`, y matriz de decisión interna (sin claims de velocidad end-to-end no verificados).
 - **Playbook de Prompts de Alta Eficiencia**: Casos reales probados en producción (Casos A, B, C y D: Bug fixing, refactor de aridad, full-stack, y virtualización de tablas masivas).
 
 ---

@@ -1,0 +1,352 @@
+{
+  "label": "after",
+  "timestamp_utc": "2026-12-14T21:01:32Z",
+  "server_bin": "C:\\Users\\Lenovo\\Documents\\ozygram\\ozygram\\target\\debug\\ozymem-server.exe",
+  "tokenizer": {
+    "library": "tiktoken",
+    "encodings": [
+      "cl100k_base",
+      "o200k_base"
+    ],
+    "method": "BPE encode of serialized payload/text; no chars/4 estimates"
+  },
+  "fixed_context": {
+    "agents_md": {
+      "path": "AGENTS.md",
+      "bytes": 4897,
+      "tokens": {
+        "cl100k_base": 1405,
+        "o200k_base": 1320
+      }
+    },
+    "tools_list": {
+      "tool_count": 6,
+      "payload_chars": 4124,
+      "tokens": {
+        "cl100k_base": 927,
+        "o200k_base": 1004
+      },
+      "latency_ms": 13.16,
+      "per_tool": [
+        {
+          "name": "ozy_refactor",
+          "schema_chars": 477,
+          "schema_tokens": {
+            "cl100k_base": 105,
+            "o200k_base": 114
+          }
+        },
+        {
+          "name": "ozy_explore",
+          "schema_chars": 656,
+          "schema_tokens": {
+            "cl100k_base": 144,
+            "o200k_base": 157
+          }
+        },
+        {
+          "name": "ozy_plan",
+          "schema_chars": 487,
+          "schema_tokens": {
+            "cl100k_base": 108,
+            "o200k_base": 115
+          }
+        },
+        {
+          "name": "ozy_memory",
+          "schema_chars": 1198,
+          "schema_tokens": {
+            "cl100k_base": 275,
+            "o200k_base": 300
+          }
+        },
+        {
+          "name": "ozy_doctor",
+          "schema_chars": 977,
+          "schema_tokens": {
+            "cl100k_base": 224,
+            "o200k_base": 242
+          }
+        },
+        {
+          "name": "ozy_read_blob",
+          "schema_chars": 312,
+          "schema_tokens": {
+            "cl100k_base": 73,
+            "o200k_base": 77
+          }
+        }
+      ]
+    },
+    "combined_fixed_tokens": {
+      "cl100k_base": 2332,
+      "o200k_base": 2324
+    }
+  },
+  "operations": {
+    "explore_contracts": {
+      "tool": "ozy_explore",
+      "arguments": {
+        "action": "contracts",
+        "file_path": "src/app.ts"
+      },
+      "iterations": 5,
+      "is_error": false,
+      "response_text_tokens": {
+        "cl100k_base": 136,
+        "o200k_base": 136
+      },
+      "response_json_tokens": {
+        "cl100k_base": 165,
+        "o200k_base": 166
+      },
+      "response_chars": 463,
+      "timing": {
+        "samples": 5,
+        "latency_p50_ms": 41.595,
+        "latency_p95_ms": 44.583,
+        "latency_mean_ms": 40.969,
+        "cpu_mean_ms": 0.0,
+        "io_read_mean_bytes": 72412.6,
+        "io_write_mean_bytes": 41659.6
+      }
+    },
+    "explore_search": {
+      "tool": "ozy_explore",
+      "arguments": {
+        "action": "search",
+        "query": "handleSave payment"
+      },
+      "iterations": 4,
+      "is_error": false,
+      "response_text_tokens": {
+        "cl100k_base": 79,
+        "o200k_base": 81
+      },
+      "response_json_tokens": {
+        "cl100k_base": 108,
+        "o200k_base": 110
+      },
+      "response_chars": 304,
+      "timing": {
+        "samples": 4,
+        "latency_p50_ms": 8.446,
+        "latency_p95_ms": 8.967,
+        "latency_mean_ms": 8.108,
+        "cpu_mean_ms": 7.812,
+        "io_read_mean_bytes": 82353.0,
+        "io_write_mean_bytes": 41492.2
+      }
+    },
+    "explore_impact": {
+      "tool": "ozy_explore",
+      "arguments": {
+        "action": "impact",
+        "file_path": "src/app.ts",
+        "depth": 2
+      },
+      "iterations": 3,
+      "is_error": false,
+      "response_text_tokens": {
+        "cl100k_base": 15,
+        "o200k_base": 15
+      },
+      "response_json_tokens": {
+        "cl100k_base": 40,
+        "o200k_base": 41
+      },
+      "response_chars": 56,
+      "timing": {
+        "samples": 3,
+        "latency_p50_ms": 4.329,
+        "latency_p95_ms": 4.403,
+        "latency_mean_ms": 4.322,
+        "cpu_mean_ms": 5.208,
+        "io_read_mean_bytes": 53511.0,
+        "io_write_mean_bytes": 41275.0
+      }
+    },
+    "explore_view_large": {
+      "tool": "ozy_explore",
+      "arguments": {
+        "action": "view",
+        "file_path": "src/large.ts",
+        "start_line": 1,
+        "end_line": 120
+      },
+      "iterations": 5,
+      "is_error": false,
+      "response_text_tokens": {
+        "cl100k_base": 1127,
+        "o200k_base": 1130
+      },
+      "response_json_tokens": {
+        "cl100k_base": 1218,
+        "o200k_base": 1222
+      },
+      "response_chars": 4303,
+      "timing": {
+        "samples": 5,
+        "latency_p50_ms": 5.696,
+        "latency_p95_ms": 15.746,
+        "latency_mean_ms": 7.566,
+        "cpu_mean_ms": 3.125,
+        "io_read_mean_bytes": 81678.0,
+        "io_write_mean_bytes": 60158.6
+      }
+    },
+    "memory_search": {
+      "tool": "ozy_memory",
+      "arguments": {
+        "action": "search",
+        "query": "payment retry timeout",
+        "limit": 8
+      },
+      "iterations": 5,
+      "is_error": false,
+      "response_text_tokens": {
+        "cl100k_base": 255,
+        "o200k_base": 258
+      },
+      "response_json_tokens": {
+        "cl100k_base": 283,
+        "o200k_base": 287
+      },
+      "response_chars": 930,
+      "timing": {
+        "samples": 5,
+        "latency_p50_ms": 5.421,
+        "latency_p95_ms": 21.89,
+        "latency_mean_ms": 8.864,
+        "cpu_mean_ms": 0.0,
+        "io_read_mean_bytes": 55155.4,
+        "io_write_mean_bytes": 42137.4
+      }
+    },
+    "memory_similar": {
+      "tool": "ozy_memory",
+      "arguments": {
+        "action": "similar",
+        "query": "payment retry timeout policy",
+        "limit": 5
+      },
+      "iterations": 3,
+      "is_error": false,
+      "response_text_tokens": {
+        "cl100k_base": 8,
+        "o200k_base": 8
+      },
+      "response_json_tokens": {
+        "cl100k_base": 34,
+        "o200k_base": 35
+      },
+      "response_chars": 51,
+      "timing": {
+        "samples": 3,
+        "latency_p50_ms": 3.968,
+        "latency_p95_ms": 4.239,
+        "latency_mean_ms": 4.058,
+        "cpu_mean_ms": 0.0,
+        "io_read_mean_bytes": 53525.0,
+        "io_write_mean_bytes": 41270.0
+      }
+    },
+    "memory_save": {
+      "tool": "ozy_memory",
+      "arguments": {
+        "action": "save",
+        "title": "Bench marker",
+        "content": "Bench marker observation 1",
+        "topic_key": "bench-marker"
+      },
+      "iterations": 4,
+      "is_error": false,
+      "response_text_tokens": {
+        "cl100k_base": 66,
+        "o200k_base": 67
+      },
+      "response_json_tokens": {
+        "cl100k_base": 93,
+        "o200k_base": 95
+      },
+      "response_chars": 284,
+      "timing": {
+        "samples": 4,
+        "latency_p50_ms": 4.442,
+        "latency_p95_ms": 8.378,
+        "latency_mean_ms": 5.37,
+        "cpu_mean_ms": 3.906,
+        "io_read_mean_bytes": 212284.0,
+        "io_write_mean_bytes": 252729.0
+      }
+    },
+    "doctor_syntax": {
+      "tool": "ozy_doctor",
+      "arguments": {
+        "action": "syntax",
+        "file_path": "src/app.ts"
+      },
+      "iterations": 5,
+      "is_error": false,
+      "response_text_tokens": {
+        "cl100k_base": 85,
+        "o200k_base": 86
+      },
+      "response_json_tokens": {
+        "cl100k_base": 120,
+        "o200k_base": 122
+      },
+      "response_chars": 297,
+      "timing": {
+        "samples": 5,
+        "latency_p50_ms": 5.561,
+        "latency_p95_ms": 8.368,
+        "latency_mean_ms": 5.872,
+        "cpu_mean_ms": 0.0,
+        "io_read_mean_bytes": 59594.4,
+        "io_write_mean_bytes": 44796.8
+      }
+    },
+    "plan_simple": {
+      "tool": "ozy_plan",
+      "arguments": {
+        "goal": "inspect payment retry flow in src/app.ts"
+      },
+      "iterations": 2,
+      "is_error": false,
+      "response_text_tokens": {
+        "cl100k_base": 312,
+        "o200k_base": 312
+      },
+      "response_json_tokens": {
+        "cl100k_base": 350,
+        "o200k_base": 351
+      },
+      "response_chars": 1117,
+      "timing": {
+        "samples": 2,
+        "latency_p50_ms": 268.526,
+        "latency_p95_ms": 285.152,
+        "latency_mean_ms": 276.839,
+        "cpu_mean_ms": 23.438,
+        "io_read_mean_bytes": 67906.0,
+        "io_write_mean_bytes": 75252.5
+      }
+    }
+  },
+  "duplicate_detection": {
+    "first_latency_ms": 4.119,
+    "second_latency_ms": 3.932,
+    "second_flagged": true,
+    "second_tokens": {
+      "cl100k_base": 74,
+      "o200k_base": 74
+    }
+  },
+  "telemetry": {
+    "exists": true,
+    "calls": 86,
+    "schema_snapshots": 1,
+    "db_bytes": 49152
+  }
+}
