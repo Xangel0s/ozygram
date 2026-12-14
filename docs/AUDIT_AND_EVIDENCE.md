@@ -90,6 +90,9 @@ python scripts/bench_evidence.py --label after --out scripts/evidence_after.json
 python scripts/bench_evidence.py --compare scripts/evidence_baseline.json scripts/evidence_after.json
 python scripts/test_token_budget.py
 cargo run -p ozymem-core --example memory_quality_bench -- --out scripts/evidence_memory_quality.json
+cargo run -p ozymem-core --example vector_cache_bench -- --out scripts/evidence_vector_cache.json
+python bench/agent_e2e/run_bench.py --mode dry-run --run-id dryrun_20261214
+python scripts/verify_evidence_claims.py
 ```
 
 ### Fixed context cost and tool outputs
@@ -97,22 +100,21 @@ cargo run -p ozymem-core --example memory_quality_bench -- --out scripts/evidenc
 | Metrica | Ahora (baseline) | Despues | Delta | Metodo |
 | :--- | ---: | ---: | ---: | :--- |
 | Tokens fijos AGENTS.md (`cl100k_base`) | 8,488 | 1,405 | **-83.4%** | `tiktoken.encode(AGENTS.md)` |
-| Tokens fijos tools/list (6 tools) | 1,352 | 927 | **-31.4%** | `tiktoken.encode(JSON result)` |
-| Coste fijo combinado por turno | 9,840 | 2,332 | **-76.3%** | AGENTS + tools/list |
+| Tokens fijos tools/list (6 tools) | 1,352 | 943 | **-30.3%** | `tiktoken.encode(JSON result)` |
+| Coste fijo combinado por turno | 9,840 | 2,348 | **-76.1%** | AGENTS + tools/list |
 | `memory_search` tokens de salida | 515 | 255 | **-50.5%** | `tiktoken.encode(text)`, 5 runs |
 | `memory_save` tokens de salida | 105 | 66 | **-37.1%** | `tiktoken.encode(text)`, 4 runs |
-| `tools/list` latencia cold | 29.043 ms | 13.160 ms | **-54.7%** | JSON-RPC perf_counter, 1 run |
-| `explore_contracts` latencia p50 | 51.499 ms | 41.595 ms | **-19.2%** | JSON-RPC perf_counter, 5 runs |
-| `explore_contracts` latencia p95 | 60.440 ms | 44.583 ms | **-26.2%** | JSON-RPC perf_counter, 5 runs |
-| `doctor_syntax` latencia p50 | 13.825 ms | 5.561 ms | **-59.8%** | JSON-RPC perf_counter, 5 runs |
-| `memory_search` latencia p50 | 10.189 ms | 5.421 ms | **-46.8%** | JSON-RPC perf_counter, 5 runs |
-| `memory_save` latencia p50 | 15.862 ms | 4.442 ms | **-72.0%** | JSON-RPC perf_counter, 4 runs |
-| `plan_simple` latencia p50 | 509.868 ms | 268.526 ms | **-47.3%** | JSON-RPC perf_counter, 2 runs |
+| `tools/list` latencia cold | 29.043 ms | 13.307 ms | **-54.2%** | JSON-RPC perf_counter, 1 run |
+| `doctor_syntax` latencia p50 | 13.825 ms | 8.947 ms | **-35.3%** | JSON-RPC perf_counter, 5 runs |
+| `memory_search` latencia p50 | 10.189 ms | 8.754 ms | **-14.1%** | JSON-RPC perf_counter, 5 runs |
+| `memory_save` latencia p50 | 15.862 ms | 9.724 ms | **-38.7%** | JSON-RPC perf_counter, 4 runs |
+| `plan_simple` latencia p50 | 509.868 ms | 479.700 ms | **-5.9%** | JSON-RPC perf_counter, 2 runs |
+| `explore_contracts` latencia p50 | 51.499 ms | 56.479 ms | **+9.7% (noise)** | JSON-RPC perf_counter, 5 runs |
 
 Honest notes:
-- Small sample counts (2-5 runs per operation) in a debug build on Windows; p95 values are noisy. Some operations showed no token change or p95 regressions in the final run (e.g. `explore_view_large` p95 +2.8 ms, `memory_search` p95 +4.1 ms). The full per-operation deltas are persisted in `scripts/evidence_comparison.md`; per-call CPU and I/O deltas are stored in the JSON reports for inspection and were not used as acceptance gates due to OS counter granularity.
-- Two consecutive `after` runs gave slightly different latency values (e.g. `doctor_syntax` p50 7.8 ms vs 5.6 ms), confirming that micro-latency deltas should be interpreted as directional evidence on this fixture, not as guarantees for production repos.
-- End-to-end agent task success/reformulation rates were not measured because no external LLM agent loop is part of this local harness. The harness measures fixed prompt/schema cost, tool output tokens, tool latency and memory retrieval quality directly.
+- Small sample counts (2-5 runs per operation) in a debug build on Windows; p95 values are noisy and in the final fixture run some operations regressed (`explore_contracts` p95 +31.2%, `explore_search` p95 +56.6%, `explore_view_large` p95 +40.2%), while fixed-context tokens and output tokens improved deterministically. The full per-operation deltas are persisted in `scripts/evidence_comparison.md`; per-call CPU and I/O deltas are stored in the JSON reports for inspection and were not used as acceptance gates due to OS counter granularity.
+- Consecutive `after` runs produced different micro-latencies (e.g. `doctor_syntax` p50 5.6 ms vs 8.9 ms, `plan_simple` p50 268 ms vs 480 ms), confirming that micro-latency deltas should be interpreted as directional evidence on this fixture, not as guarantees for production repos.
+- End-to-end agent task success/reformulation rates are still pending live measurement; the committed `bench/agent_e2e` run is a `dry_run` pipeline check with `claims_eligible=false`.
 
 ### Memory retrieval quality (synthetic fixture with ground truth)
 
@@ -126,23 +128,62 @@ Source: `scripts/evidence_memory_quality.json` (15 memory nodes, 5 typed edges, 
 
 Scope note: this is a deterministic regression fixture, not a production benchmark; it verifies that graph-coupled relevant memories are surfaced and superseded memories are demoted.
 
+### Additional pending points implemented (2026-12-14)
+
+#### Punto 3: `contradicts` edge + schema v6
+- Added `MemoryEdgeType::Contradicts` (`display`/`from_str`/serde) and ranking penalty `0.75` with `contradicted=true` and `sources += "contradicts"`; `ozy_memory search` shows `[ALERT: CONTRADICTED_MEMORY]`.
+- Versioned migration v5 -> v6 in `schema.rs`: creates `.ozymem/memory.db.bak` before altering an existing DB, rebuilds `memory_edges` CHECK constraint inside a transaction, creates `memory_meta`, `memory_sync_state`, and embedding-version triggers, and bumps `user_version` to 6. Fresh DBs create v6 directly.
+- Tests: `migrates_v5_db_to_v6_with_contradicts_and_backup`, `contradiction_penalizes_both_ranked_memories`.
+
+#### Punto 1: canonical sync and outbox bridge
+- New `crates/ozymem-core/src/graph_backend/memory_sync.rs`: `sync_all_memory(adapters)` with `SyncAdapterReport`/`MemorySyncReport`.
+- Markdown adapter: bidirectional sync keyed by canonical lesson id (`mem_<id>`) + content hash in `memory_sync_state`, conflict detection (keeps canonical, records status `conflict`), atomic Markdown export, and tombstone deletion before inbound scan to prevent resurrection.
+- ChromaDB/Postgres adapters: durable append-only JSONL bridge (`CanonicalMemoryEventV1`) at `.ozymem/sync/{chroma,postgres,git_notes}_outbox.jsonl`, idempotent by per-adapter state hash, offline-safe; `sync_all` MCP action reports processed/created/updated/deleted/skipped/conflicts/failed.
+- Python consumer `python/ozy-brain/ozy_brain/memory_sync_bridge.py` validates schema v1 and replays events through idempotent callbacks (`read_bridge_events`, `consume_bridge`, `bridge_metadata`).
+- Tests: `sync_all_reconciles_markdown_outbox_and_tombstones`, `python/ozy-brain/tests/test_memory_sync_bridge.py`.
+
+#### Punto 2: quantized vector cache
+- New `crates/ozymem-core/src/graph_backend/vector_cache.rs`: `LessonVectorCache` with int8 symmetric quantization and per-vector scale; `similar_lessons` delegates to `search_lessons_by_vector`, which builds/caches the index in memory, invalidates via trigger-backed `memory_meta.embeddings_version`, takes top candidates and re-scores exact f32 cosine before existing MMR/reranker.
+- Benchmark source: `scripts/evidence_vector_cache.json` from `crates/ozymem-core/examples/vector_cache_bench.rs` (10,000 synthetic 384d vectors, debug build, one fixture process):
+
+| Metrica (10,000 x 384d, debug) | Valor medido |
+| :--- | ---: |
+| Legacy SQLite fetch + full Rust scan | 958.224 ms |
+| Cache build (one-time) | 366.203 ms |
+| Backend cached search warm median | 252.944 ms |
+| Backend cached search warm p95 | 267.359 ms |
+| Recall@10 vs exact scan | **1.000** |
+
+Scope note: debug build synthetic vectors; this validates correctness/invalidation and approximate speedup (~3.8x warm median); ANN HNSW/`sqlite-vec` remains a benchmark-gated next step for larger N. No semantic fallback is faked when the embedder is unavailable.
+
+#### Punto 4: E2E agent benchmark harness
+- Added `bench/agent_e2e/run_bench.py`: 4 frozen tasks (`bugfix_tax_rounding`, `refactor_rename_callers`, `add_email_validation`, `memory_guard_cache`), `native` vs `ozygram` arms, hidden pytest checks, transcript token counting via `tiktoken`, dry-run and live command adapter modes (`OZY_E2E_AGENT_CMD`), per-run JSON + Markdown report.
+- Committed dry-run: `bench/results/dryrun_20261214/summary.json` and `report.md` (`evidence_tier=dry_run`, `claims_eligible=false`, all hidden tests passed in both arms). This validates the harness end-to-end only; it is not LLM evidence.
+- Added `scripts/verify_evidence_claims.py`: fails if required evidence artifacts are missing, if curated docs (`README.md`, `docs/INDEX.md`, `docs/AUDIT_AND_EVIDENCE.md`) contain banned unverified claims (`>85%`, standalone `0 tokens`, `23 minutes`, `4 minutes`, etc.), if dry-run is marked claims-eligible, or if vector recall@10 < 0.95.
+- Live run remains pending provider credentials/agent command; README claims remain explicitly marked pending.
+
 ## 5. Validation executed
 
 - `cargo build -p ozymem-server --bin ozymem-server`: OK (compiled all workspace crates during test build as well).
 - `cargo test -p ozymem-core --test memory_hybrid_tests`: 3 passed, 0 failed.
+- `cargo test -p ozymem-core --test schema_v6_sync_vector_tests` + `--lib` + graph/memory/outbox targets: new 4 tests passed (migration v6, contradiction penalty, vector cache invalidation, sync/tombstones); core lib 53, graph_backend 61, memory_graph 7, topology 4, hybrid 3, outbox 4 passed.
 - `cargo test -p ozymem-server --lib --test telemetry_e2e --test tool_count_test`: 26 passed, 0 failed (includes new telemetry recent-cache test, schema budget test, and tool catalog count test).
 - `cargo test -p ozymem-server --test mcp_server_tests test_ozy_plan_dynamic_subagent_partition -- --exact`: passed after updating the stale test to pass `multi_agent: true` (the current handler only emits the heavy domain partition when explicitly requested, matching the schema boolean).
 - Partial workspace run (`cargo test --workspace --no-fail-fast` with slow/hanging test filters): `ozymem-cli` 20 passed; `ozymem-core` 175 passed including the 3 new hybrid tests; `ozymem-parser` 50 passed. Four `e2e_real_project` tests that rescan the whole workspace timed out (>60 s each) in this environment and were filtered out; `test_git_notes_export_and_import_roundtrip` also hung >60 s and was excluded from the final run. Neither touches the modified retrieval/telemetry/schema paths.
 - `python scripts/test_token_budget.py`: 2 passed, 0 failed.
-- `python -m pytest python/ozy-brain/tests/test_brain.py python/ozy-brain/tests/test_cognitive_architecture.py -q`: 24 passed in 67.6 s.
+- `python -m pytest python/ozy-brain/tests/test_memory_sync_bridge.py -q`: 1 passed. Previous run of `test_brain.py` + `test_cognitive_architecture.py`: 24 passed in 67.6 s.
 - `python scripts/bench_evidence.py` baseline and after runs completed with all fixture operations `is_error=false`; duplicate-call alert verified (`second_flagged=true` in `scripts/evidence_after.json`).
 - `cargo run -p ozymem-core --example memory_quality_bench`: wrote `scripts/evidence_memory_quality.json`.
+- `cargo run -p ozymem-core --example vector_cache_bench`: wrote `scripts/evidence_vector_cache.json`.
+- `python bench/agent_e2e/run_bench.py --mode dry-run --run-id dryrun_20261214`: wrote `bench/results/dryrun_20261214/summary.json` and `report.md` (dry-run only, `claims_eligible=false`).
+- `python scripts/verify_evidence_claims.py`: `[STATUS: EVIDENCE_GATE_OK] artifacts present, no banned unverified claims in curated docs`.
 
 ## 6. Pending risks / next steps
 
-- Unify memory writes under one canonical contract/outbox across SQLite, Markdown, Git notes, ChromaDB and Postgres; current sync remains explicit/manual.
-- Add ANN/quantized vector index (or cached in-memory matrix) for embeddings; current semantic scan is O(N) when embedder is ready.
-- Add `contradicts` edge type with schema migration; `supersedes` is supported and ranked, `contradicts` is not yet in the CHECK constraint.
+- Live LLM agent trajectory run for `bench/agent_e2e` requires provider credentials or `OZY_E2E_AGENT_CMD`; dry-run is pipeline-only.
+- ANN backend (HNSW/`sqlite-vec`) for very large vector counts; current int8 flat cache is exact-rescored and benchmark-gated.
+- Direct Python schedulers consuming `.ozymem/sync/*_outbox.jsonl` (bridge consumer module exists; automatic daemon/trigger integration pending).
+- Git notes canonical adapter currently uses existing explicit export/import wrapper plus JSONL bridge, not automatic background git-notes merge.
 - Replace runtime `chars/4` compaction budget with a shared tokenizer or documented provider-specific estimator; current runtime stays dependency-light while evidence uses `tiktoken`.
 - Background/batched telemetry writer with explicit flush-on-shutdown could reduce WAL write latency further; current change keeps synchronous writes for crash/kill durability.
-- Run larger multi-repo and release-build benchmarks, plus end-to-end LLM task trajectories, before publishing percentage claims on README.
+- Run larger multi-repo and release-build benchmarks before publishing percentage claims on README.

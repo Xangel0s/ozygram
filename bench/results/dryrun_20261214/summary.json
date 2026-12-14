@@ -1,0 +1,265 @@
+{
+  "run_id": "dryrun_20261214",
+  "mode": "dry-run",
+  "evidence_tier": "dry_run",
+  "claims_eligible": false,
+  "commit": "01cd8d6",
+  "timestamp_utc": "2026-12-14T21:22:36Z",
+  "tasks": [
+    "bugfix_tax_rounding",
+    "refactor_rename_callers",
+    "add_email_validation",
+    "memory_guard_cache"
+  ],
+  "arms": [
+    "native",
+    "ozygram"
+  ],
+  "tokenizer": "tiktoken/cl100k_base",
+  "runs": [
+    {
+      "task": "bugfix_tax_rounding",
+      "arm": "native",
+      "success": true,
+      "tests_passed": true,
+      "adapter_error": null,
+      "elapsed_ms": 2.75,
+      "turns": 1,
+      "tool_calls": 4,
+      "input_tokens": 97,
+      "output_tokens": 20,
+      "total_tokens": 117,
+      "token_source": "mock_synthetic",
+      "model": "mock-dry-run",
+      "files_changed": 1,
+      "transcript_tokens": 60,
+      "transcript": [
+        {
+          "role": "user",
+          "content": "Fix calculate_total in billing.py so tax is rounded only once on the final total."
+        },
+        {
+          "role": "assistant",
+          "content": "[mock:native] inspected repository in 4 steps and applied fix for bugfix_tax_rounding"
+        }
+      ],
+      "pytest_output": ".                                                                        [100%]\n1 passed in 0.07s\n"
+    },
+    {
+      "task": "bugfix_tax_rounding",
+      "arm": "ozygram",
+      "success": true,
+      "tests_passed": true,
+      "adapter_error": null,
+      "elapsed_ms": 3.18,
+      "turns": 1,
+      "tool_calls": 2,
+      "input_tokens": 57,
+      "output_tokens": 21,
+      "total_tokens": 78,
+      "token_source": "mock_synthetic",
+      "model": "mock-dry-run",
+      "files_changed": 1,
+      "transcript_tokens": 61,
+      "transcript": [
+        {
+          "role": "user",
+          "content": "Fix calculate_total in billing.py so tax is rounded only once on the final total."
+        },
+        {
+          "role": "assistant",
+          "content": "[mock:ozygram] inspected repository in 2 steps and applied fix for bugfix_tax_rounding"
+        }
+      ],
+      "pytest_output": ".                                                                        [100%]\n1 passed in 0.07s\n"
+    },
+    {
+      "task": "refactor_rename_callers",
+      "arm": "native",
+      "success": true,
+      "tests_passed": true,
+      "adapter_error": null,
+      "elapsed_ms": 6.52,
+      "turns": 1,
+      "tool_calls": 4,
+      "input_tokens": 97,
+      "output_tokens": 19,
+      "total_tokens": 116,
+      "token_source": "mock_synthetic",
+      "model": "mock-dry-run",
+      "files_changed": 2,
+      "transcript_tokens": 59,
+      "transcript": [
+        {
+          "role": "user",
+          "content": "Rename calc_total to calculate_total in service.py and update every caller in checkout.py."
+        },
+        {
+          "role": "assistant",
+          "content": "[mock:native] inspected repository in 4 steps and applied fix for refactor_rename_callers"
+        }
+      ],
+      "pytest_output": ".                                                                        [100%]\n1 passed in 0.07s\n"
+    },
+    {
+      "task": "refactor_rename_callers",
+      "arm": "ozygram",
+      "success": true,
+      "tests_passed": true,
+      "adapter_error": null,
+      "elapsed_ms": 6.87,
+      "turns": 1,
+      "tool_calls": 2,
+      "input_tokens": 57,
+      "output_tokens": 20,
+      "total_tokens": 77,
+      "token_source": "mock_synthetic",
+      "model": "mock-dry-run",
+      "files_changed": 2,
+      "transcript_tokens": 60,
+      "transcript": [
+        {
+          "role": "user",
+          "content": "Rename calc_total to calculate_total in service.py and update every caller in checkout.py."
+        },
+        {
+          "role": "assistant",
+          "content": "[mock:ozygram] inspected repository in 2 steps and applied fix for refactor_rename_callers"
+        }
+      ],
+      "pytest_output": ".                                                                        [100%]\n1 passed in 0.07s\n"
+    },
+    {
+      "task": "add_email_validation",
+      "arm": "native",
+      "success": true,
+      "tests_passed": true,
+      "adapter_error": null,
+      "elapsed_ms": 4.7,
+      "turns": 1,
+      "tool_calls": 4,
+      "input_tokens": 93,
+      "output_tokens": 18,
+      "total_tokens": 111,
+      "token_source": "mock_synthetic",
+      "model": "mock-dry-run",
+      "files_changed": 1,
+      "transcript_tokens": 54,
+      "transcript": [
+        {
+          "role": "user",
+          "content": "Make normalize_email in validators.py raise ValueError for invalid email strings."
+        },
+        {
+          "role": "assistant",
+          "content": "[mock:native] inspected repository in 4 steps and applied fix for add_email_validation"
+        }
+      ],
+      "pytest_output": ".                                                                        [100%]\n1 passed in 0.07s\n"
+    },
+    {
+      "task": "add_email_validation",
+      "arm": "ozygram",
+      "success": true,
+      "tests_passed": true,
+      "adapter_error": null,
+      "elapsed_ms": 4.13,
+      "turns": 1,
+      "tool_calls": 2,
+      "input_tokens": 53,
+      "output_tokens": 19,
+      "total_tokens": 72,
+      "token_source": "mock_synthetic",
+      "model": "mock-dry-run",
+      "files_changed": 1,
+      "transcript_tokens": 55,
+      "transcript": [
+        {
+          "role": "user",
+          "content": "Make normalize_email in validators.py raise ValueError for invalid email strings."
+        },
+        {
+          "role": "assistant",
+          "content": "[mock:ozygram] inspected repository in 2 steps and applied fix for add_email_validation"
+        }
+      ],
+      "pytest_output": ".                                                                        [100%]\n1 passed in 0.07s\n"
+    },
+    {
+      "task": "memory_guard_cache",
+      "arm": "native",
+      "success": true,
+      "tests_passed": true,
+      "adapter_error": null,
+      "elapsed_ms": 2.7,
+      "turns": 1,
+      "tool_calls": 4,
+      "input_tokens": 98,
+      "output_tokens": 18,
+      "total_tokens": 116,
+      "token_source": "mock_synthetic",
+      "model": "mock-dry-run",
+      "files_changed": 1,
+      "transcript_tokens": 59,
+      "transcript": [
+        {
+          "role": "user",
+          "content": "Fix build_cache in cache.py so calling it twice does not share the same mutable list."
+        },
+        {
+          "role": "assistant",
+          "content": "[mock:native] inspected repository in 4 steps and applied fix for memory_guard_cache"
+        }
+      ],
+      "pytest_output": ".                                                                        [100%]\n1 passed in 0.09s\n"
+    },
+    {
+      "task": "memory_guard_cache",
+      "arm": "ozygram",
+      "success": true,
+      "tests_passed": true,
+      "adapter_error": null,
+      "elapsed_ms": 3.26,
+      "turns": 1,
+      "tool_calls": 2,
+      "input_tokens": 58,
+      "output_tokens": 19,
+      "total_tokens": 77,
+      "token_source": "mock_synthetic",
+      "model": "mock-dry-run",
+      "files_changed": 1,
+      "transcript_tokens": 60,
+      "transcript": [
+        {
+          "role": "user",
+          "content": "Fix build_cache in cache.py so calling it twice does not share the same mutable list."
+        },
+        {
+          "role": "assistant",
+          "content": "[mock:ozygram] inspected repository in 2 steps and applied fix for memory_guard_cache"
+        }
+      ],
+      "pytest_output": ".                                                                        [100%]\n1 passed in 0.07s\n"
+    }
+  ],
+  "aggregates": {
+    "native": {
+      "runs": 4,
+      "success_rate": 1.0,
+      "avg_elapsed_ms": 4.17,
+      "avg_turns": 1.0,
+      "avg_tool_calls": 4.0,
+      "avg_total_tokens": 115.0,
+      "avg_files_changed": 1.25
+    },
+    "ozygram": {
+      "runs": 4,
+      "success_rate": 1.0,
+      "avg_elapsed_ms": 4.36,
+      "avg_turns": 1.0,
+      "avg_tool_calls": 2.0,
+      "avg_total_tokens": 76.0,
+      "avg_files_changed": 1.25
+    }
+  }
+}

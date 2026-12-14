@@ -114,8 +114,8 @@ Measured evidence lives in [`docs/AUDIT_AND_EVIDENCE.md`](docs/AUDIT_AND_EVIDENC
 | Metric | Baseline | After optimization | Delta | Method |
 | :--- | ---: | ---: | ---: | :--- |
 | `AGENTS.md` tokens (`cl100k_base`) | 8,488 | 1,405 | -83.4% | `tiktoken.encode(AGENTS.md)` |
-| Canonical `tools/list` tokens (6 tools) | 1,352 | 927 | -31.4% | `tiktoken.encode(JSON result)` |
-| Combined fixed cost per turn | 9,840 | 2,332 | -76.3% | AGENTS + tools/list |
+| Canonical `tools/list` tokens (6 tools) | 1,352 | 943 | -30.3% | `tiktoken.encode(JSON result)` |
+| Combined fixed cost per turn | 9,840 | 2,348 | -76.1% | AGENTS + tools/list |
 
 Reproduce: `python scripts/bench_evidence.py --compare scripts/evidence_baseline.json scripts/evidence_after.json`. Memory retrieval quality and latency tables (synthetic fixture, small samples) are documented with their scope limits in the evidence report.
 
@@ -141,9 +141,9 @@ Reproduce: `python scripts/bench_evidence.py --compare scripts/evidence_baseline
   python scripts/bench_external_3arm.py
   ```
 
-### 4. Agent Velocity (pending end-to-end measurement)
-* **Underlying Engine:** Imperative MCP tool schemas plus the workspace precedence protocol in `AGENTS.md`.
-* **Current status:** End-to-end multi-turn LLM agent trajectories are **not yet measured** by a reproducible public benchmark in this repository. Do not cite wall-clock or percentage claims from previous README revisions until an external trajectory harness is added and documented in `docs/AUDIT_AND_EVIDENCE.md`.
+### 4. Agent Velocity (harness implemented, live run pending)
+* **Harness:** `bench/agent_e2e/run_bench.py` defines frozen tasks, `native` vs `ozygram` arms, hidden tests, transcript/token capture and dry-run/live modes (`OZY_E2E_AGENT_CMD`). A committed dry-run validates the pipeline only.
+* **Current status:** End-to-end multi-turn LLM agent trajectories have **not yet been measured live** (no provider credentials committed/used). Dry-run metrics are explicitly marked `claims_eligible=false`; do not cite wall-clock or percentage claims from previous README revisions until a live run is recorded and documented in `docs/AUDIT_AND_EVIDENCE.md`.
 * **Full Documentation & Playbook:** See [Guía Maestra de Herramientas (Sección 7: Automatización Fluida)](docs/herramientas-casos-de-uso.md#7-automatización-fluida-y-protocolo-de-intercepción-zero-prompting) and [MCP Integration Guide (Section 4)](docs/mcp-integration.md#4-autonomous-agent-precedence--zero-prompting-setup).
 
 ---
@@ -178,7 +178,7 @@ The wizard automatically discovers and writes verified JSON-RPC configurations f
 
 ## Canonical 6-Tool Workflow
 
-Ozygram consolidates all code lifecycle operations into **6 fundamental canonical tools** active by default (measured schema cost on 2026-12-14 with `tiktoken cl100k_base`: 4,124 chars / 927 tokens per turn; `tools/list` accepts `all: true` to expose the remaining specialized commands):
+Ozygram consolidates all code lifecycle operations into **6 fundamental canonical tools** active by default (measured schema cost on 2026-12-14 with `tiktoken cl100k_base`: 4,189 chars / 943 tokens per turn; `tools/list` accepts `all: true` to expose the remaining specialized commands):
 
 ```text
 +--------------------+-----------------------------------------------------------------------------------+
