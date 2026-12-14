@@ -1348,6 +1348,9 @@ pub fn compact_json_value(val: &mut serde_json::Value, project_path: Option<&str
 mod tests {
     use super::*;
 
+    /// Serializes tests that mutate process-wide OZYMEM_COMPACT_THRESHOLD_CHARS.
+    static COMPACT_ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
     #[test]
     fn test_compact_tool_output_spillover() {
         let temp_dir = std::env::temp_dir().join(format!(
@@ -1405,6 +1408,7 @@ mod tests {
 
     #[test]
     fn test_compact_tool_output_configurable_threshold() {
+        let _guard = COMPACT_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         std::env::set_var("OZYMEM_COMPACT_THRESHOLD_CHARS", "500");
         let medium_text = "x".repeat(600);
         let mut content = vec![ContentBlock {
@@ -1419,6 +1423,7 @@ mod tests {
 
     #[test]
     fn test_compact_tool_output_multi_block_aggregate() {
+        let _guard = COMPACT_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         std::env::set_var("OZYMEM_COMPACT_THRESHOLD_CHARS", "2000");
         let b1 = "a".repeat(1200);
         let b2 = "b".repeat(1200);

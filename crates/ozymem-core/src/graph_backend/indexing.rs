@@ -393,6 +393,7 @@ impl GraphBackend {
                 }
             }
 
+            drop(inner);
             file_count += 1;
             if file_count % 100 == 0 {
                 let inner = self.inner.lock().unwrap();

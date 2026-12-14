@@ -110,10 +110,13 @@ async fn test_sdd_boundary_audit_in_refactor_simulation() {
     let content = res["content"].as_array().unwrap();
     let text = content[0]["text"].as_str().unwrap();
 
-    assert!(text.contains("--- 2. SPEC-DRIVEN DEVELOPMENT (SDD) BOUNDARY AUDIT ---"));
-    assert!(text.contains("Status: [VERIFIED]") || text.contains("Status: [SPEC_BOUNDARY_WARN]"));
-    assert!(text.contains("--- 3. AST PATCH SIMULATION (IN-RAM) ---"));
-    assert!(text.contains("Status: [SUCCESS]"));
+    assert!(text.contains("[OZY_REFACTOR: SIMULATE_RAM]"));
+    assert!(
+        !text.contains("[SPEC_BOUNDARY_WARN]"),
+        "clean single-module refactor must not emit boundary warnings"
+    );
+    assert!(text.contains("Patch [SUCCESS]"));
+    assert!(text.contains("[VERDICT: SAFE_TO_APPLY]"));
 
     let _ = std::fs::remove_dir_all(&dir);
 }
