@@ -1,51 +1,41 @@
-# Ozygram Workspace - Agent Guide
+# Ozygram Repository - Agent Guide
 
-## Workspace Overview
-- `ozygram/`: Ozy memory engine, Rust crates (`ozymem-parser`, `ozymem-core`, `ozymem-cli`, `ozymem-server`), Python brain (`python/ozy-brain`: Dreamer RSI, outbox consumers, scanner).
-- `crmnew/api-geofal-crm/`: FastAPI backend for Geofal CRM.
-- `crmnew/crm-geofal/`: Next.js 16 App Router frontend dashboard.
+## Repository Map
+- `crates/ozymem-parser/`: Tree-Sitter parsing, AST symbols, contracts, patching helpers.
+- `crates/ozymem-core/`: SQLite WAL graph/memory backend, indexing, sync, embeddings cache, Git/worktree helpers.
+- `crates/ozymem-server/`: MCP stdio server, canonical tools, formatting, telemetry, diagnostics.
+- `crates/ozymem-cli/`: `ozymem` / `ozygram` CLI, installer/init flows, doctor, stats, query, hooks, release support.
+- `python/ozy-brain/`: optional Python reasoning worker, scanner, and outbox/bridge utilities.
+- `scripts/` and `bench/`: verification gates and measurement harnesses.
 
-Arquitectura histórica detallada (v1.3-v3.6): ver `docs/AGENT_ARCHITECTURE_HISTORY.md`. No cargar ese documento salvo que se necesite detalle de una capacidad concreta.
+## Ozygram First Workflow
+When Ozygram MCP tools are available, prefer them over blind file dumping:
+1. Explore with `ozy_explore` (`contracts`, `view`, `symbol`, `search`, `tree`, `impact`).
+2. Plan multi-module work with `ozy_plan(goal="...")`.
+3. Simulate edits with `ozy_refactor(action="simulate", ...)` before `action="apply"`.
+4. Search/save persistent knowledge with `ozy_memory`.
+5. Validate with `ozy_doctor` (`syntax`, `status`, `code`, `audit_migrations`).
 
-## Protocolo Obligatorio (Ozygram First)
+Canonical tools exposed by default: `ozy_explore`, `ozy_refactor`, `ozy_plan`, `ozy_doctor`, `ozy_memory`, `ozy_read_blob`. Legacy aliases remain dispatchable for compatibility but are hidden from the default schema.
 
-### 1. Exploración, búsqueda y edición
-- Para descubrir arquitectura o relaciones frontend/backend, seguir el flujo Grafo + AST:
-  1. `ozy_context(action="task", query="<requisito o módulo>")` o `ozy_explore(action="search"|"route", ...)`.
-  2. Trazabilidad de contratos: `ozy_graph(action="endpoint_dependents"|"incoming"|"impact", ...)`.
-  3. Extracción quirúrgica: `ozy_get_symbol` o `ozy_context(action="file", lod="contracts")` / `ozy_view_skeleton`.
-- `ozy_search_literal` NO es herramienta de exploración inicial. Usarlo solo para validar cadenas literales fijas (nombre exacto de tabla, ruta de API, rol) después de localizar el módulo con AST.
-- Antes de editar un archivo, simular el cambio en RAM: `ozy_patch(action="simulate", ...)` o `ozy_refactor(action="simulate", ...)`. Solo aplicar tras `[STATUS: APPROVED: NO CONTRACT BREAKAGE]` o verificación equivalente.
-- Validar sintaxis con `ozy_doctor(action="syntax", file_path="...")` (< 5 ms). Ejecutar `npm run type-check` una sola vez al final como prueba de humo, nunca en bucles de prueba y error.
-- Prohibido `Select-String`, `findstr`, `dir /s` o `Get-ChildItem -Recurse` para buscar código en PowerShell (congela Windows). Usar `ozy_context`/`ozy_graph` o `rg -F`.
-- Prohibido encadenar lecturas parciales del mismo archivo ("chunk sliding"). Si el archivo supera ~150 líneas, localizar el símbolo/bloque con AST y leer solo el rango necesario.
-- Prohibido crear o ejecutar scripts ad-hoc de Python para reemplazar texto/código o inspeccionar Excel/XML. Usar las herramientas nativas.
-- Al inspeccionar archivos, respetar las alertas `[ALERT: GOTCHA_PREVENTION]` inyectadas por `ozy_context`.
+## Working Rules
+- Inspect before editing: `git status --short --branch`, `git log -5 --oneline --decorate`, then relevant source, docs, workflows, and tests.
+- Do not chain partial reads of the same large file ("chunk sliding"); locate the symbol or block first and read the needed range.
+- Prefer `rg -F` or literal search over fragile regexes. Do not run recursive PowerShell searches (`Get-ChildItem -Recurse`, `Select-String`, `findstr`, `dir /s`).
+- Do not write ad-hoc Python scripts to bulk-rewrite source/docs or inspect Excel/XML. Use editing tools and native Ozygram diagnostics.
+- Keep changes non-destructive. Never delete `.ozymem/`, `.ozy/`, or unrelated user files.
+- Zero-Emoji standard: docs, logs, tags, commits, and MCP output use textual badges such as `[STATUS: OK]` and `[ALERT: ...]`.
+- Conventional commits: `feat:`, `fix:`, `docs:`, `refactor:`, `test:`, `perf:`, `ci:`, `chore:`.
+- Add tests for behavior changes and keep existing contracts/MCP compatibility intact.
 
-### 2. Planificación
-- Tareas de planificación, auditoría de módulo, diseño arquitectónico, refactor multi-módulo o conexión frontend/backend: ejecutar `ozy_plan(goal="...")` en el primer turno y basar la secuencia de edición en su salida (orden topológico + blast radius).
+## Documentation Rules
+- Documentation must stay minimal and factual. Canonical docs are `README.md`, `AGENTS.md`, `CHANGELOG.md`, and `docs/{ARCHITECTURE,MCP_TOOLS,OPERATIONS,EVIDENCE}.md`.
+- Do not add historical architecture dumps, roadmaps, marketing pages, duplicate changelogs, or committed benchmark reports.
+- Do not add status/performance claims without a reproducible script and scope in `docs/EVIDENCE.md`.
+- When code, CLI flags, tool schemas, or workflows change, update the matching canonical doc and any affected links in the same change.
+- Keep `AGENTS.md` compact (the token-budget test enforces its size).
 
-### 3. Excel / OpenXML
-- Inspección de `.xlsx`/`.xls`: usar `ozy_doctor(action="excel_data", file_path="...")`; nunca `openpyxl`/`pandas` ad-hoc.
-- Error Excel `HRESULT 0x808c0002` o namespaces faltantes: ejecutar `ozy_doctor(action="templates", path="...", auto_fix=true)` y sanitizar namespaces en el backend (`sanitize_openxml_worksheet_text` / `clean_xml_namespaces`) antes de responder o guardar.
-- Scaffolding de módulos de laboratorio: usar `ozy_doctor(action="scaffold_lab", source_module="<hermano>", target_module="<nuevo>", module_code="<SUxx>", module_title="<titulo>")`, nunca escribirlos desde cero.
-- Para nuevos módulos de laboratorio, se recomienda particionar en subagentes Backend/OpenXML y Frontend/UI con contratos compartidos.
-
-## Convenciones Activas
-- SOLID, DRY, KISS. Cambios no destructivos: respaldar datos/archivos antes de modificaciones estructurales.
-- Commits convencionales: `feat:`, `fix:`, `docs:`, `refactor:`, `test:`, `perf:`.
-- Cobertura mínima 80% con idempotencia y casos borde.
-- Zero-Emoji: logs, tags, commits, Mermaid y salidas MCP usan badges textuales (`[ALERT: ...]`, `[STATUS: ...]`).
-- Búsqueda literal exacta con `rg -F` o `grep_search` literal para símbolos/rutas; evitar regex frágiles.
-- Memoria Git-first en `.ozy/memories/<kind>/*.md` (YAML frontmatter: `id`, `kind`, `topic_key`, `title`, `author`, `date`, `severity`, `applies_to`, `tags`). SQLite WAL en `.ozymem/memory.db`; grafo `memory_nodes`/`memory_edges`.
-- Outbox resiliente (`app/services/outbox.py`) y migraciones SQL idempotentes (`ozy_doctor(action="audit_migrations")`).
-- Evidencia antes de claims: usar telemetría/benchmarks con tokenizer real (`tiktoken`), no estimaciones `chars/4`.
-
-## Tool Precedence Protocol (Native Ozygram First)
-1. `ozy_patch(action="apply"|"simulate"|"replace_symbol")` / `ozy_refactor` > edición manual.
-2. `ozy_plan(goal="...")` > plan manual a ciegas.
-3. `ozy_context` / `ozy_explore` / `ozy_graph` > lectura masiva o grep.
-4. `ozy_memory(action="search"|"save"|...)` para conocimiento persistente.
-5. `ozy_doctor(action="status"|"code"|"audit_migrations"|"templates"|"syntax"|"excel_data")`.
-
-Tools canónicos expuestos por defecto (6): `ozy_explore`, `ozy_refactor`, `ozy_plan`, `ozy_doctor`, `ozy_memory`, `ozy_read_blob`. Aliases legacy siguen disponibles bajo flag para compatibilidad.
+## Local Data and Validation
+- Workspace state lives in `.ozymem/`: `memory.db`, `telemetry.db`, `blobs/`, `sync/`. Team Markdown memories live in `.ozy/memories/`.
+- Python worker: `python/ozy-brain/` (optional; see `docs/OPERATIONS.md`).
+- Run relevant tests and the repository validation commands from `docs/OPERATIONS.md` before finishing. Do not publish new benchmark numbers from local runs unless the measured artifact and scope are intentionally committed and documented.

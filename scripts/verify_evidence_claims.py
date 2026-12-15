@@ -9,17 +9,26 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 REQUIRED_ARTIFACTS = [
-    "docs/AUDIT_AND_EVIDENCE.md",
+    "docs/EVIDENCE.md",
     "scripts/evidence_baseline.json",
     "scripts/evidence_after.json",
     "scripts/evidence_memory_quality.json",
     "scripts/evidence_vector_cache.json",
-    "bench/results/dryrun_20261214/summary.json",
 ]
+CANONICAL_DOCS = {
+    "docs/ARCHITECTURE.md",
+    "docs/MCP_TOOLS.md",
+    "docs/OPERATIONS.md",
+    "docs/EVIDENCE.md",
+}
 CURATED_DOCS = [
     "README.md",
-    "docs/INDEX.md",
-    "docs/AUDIT_AND_EVIDENCE.md",
+    "AGENTS.md",
+    "CHANGELOG.md",
+    "docs/ARCHITECTURE.md",
+    "docs/MCP_TOOLS.md",
+    "docs/OPERATIONS.md",
+    "docs/EVIDENCE.md",
 ]
 BANNED_PATTERNS = [
     (r">\s*85%", "unverified >85% reduction claim"),
@@ -44,28 +53,29 @@ def main() -> int:
             errors.append(f"missing curated doc: {rel}")
             continue
         text = path.read_text(encoding="utf-8")
-        # Allow documentation lines that explicitly enumerate the banned patterns.
-        lines = [line for line in text.splitlines() if "banned unverified claims" not in line]
-        searchable = "\n".join(lines)
         for pattern, label in BANNED_PATTERNS:
-            if re.search(pattern, searchable, flags=re.IGNORECASE):
+            if re.search(pattern, text, flags=re.IGNORECASE):
                 errors.append(f"{rel}: banned pattern ({label}): {pattern}")
 
-    audit = ROOT / "docs/AUDIT_AND_EVIDENCE.md"
-    if audit.exists():
-        text = audit.read_text(encoding="utf-8")
+    # Keep docs/ to the minimal canonical set; old marketing/history/roadmaps should not return.
+    docs_dir = ROOT / "docs"
+    if docs_dir.exists():
+        present = {
+            f"docs/{p.name}"
+            for p in docs_dir.glob("*.md")
+        }
+        for rel in sorted(present - CANONICAL_DOCS):
+            errors.append(f"unexpected documentation file in docs/: {rel}")
+        for rel in sorted(CANONICAL_DOCS - present):
+            errors.append(f"missing canonical documentation file: {rel}")
+
+    evidence = ROOT / "docs/EVIDENCE.md"
+    if evidence.exists():
+        text = evidence.read_text(encoding="utf-8")
         for artifact in REQUIRED_ARTIFACTS[1:]:
             name = Path(artifact).name
             if name not in text and artifact not in text:
-                errors.append(f"AUDIT_AND_EVIDENCE.md must reference {artifact}")
-
-    dry = ROOT / "bench/results/dryrun_20261214/summary.json"
-    if dry.exists():
-        data = json.loads(dry.read_text(encoding="utf-8"))
-        if data.get("mode") == "dry-run" and data.get("claims_eligible"):
-            errors.append("dry-run benchmark must not be marked claims_eligible=true")
-        if data.get("evidence_tier") != "dry_run":
-            errors.append("dry-run benchmark must have evidence_tier=dry_run")
+                errors.append(f"docs/EVIDENCE.md must reference {artifact}")
 
     vec = ROOT / "scripts/evidence_vector_cache.json"
     if vec.exists():

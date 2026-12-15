@@ -13,7 +13,7 @@ and may optionally write `<workdir>/agent_result.json` with:
   {"transcript": [...], "input_tokens": N, "output_tokens": N, "turns": N, "model": "..."}
 
 Usage:
-  python bench/agent_e2e/run_bench.py --mode dry-run --run-id dryrun_20261214
+  python bench/agent_e2e/run_bench.py --mode dry-run --run-id dryrun_local
   OZY_E2E_AGENT_CMD="my-agent --cwd {workdir}" python bench/agent_e2e/run_bench.py --mode live --run-id live_001
 """
 

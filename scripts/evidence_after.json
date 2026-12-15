@@ -1,6 +1,6 @@
 {
   "label": "after",
-  "timestamp_utc": "2026-12-14T21:25:32Z",
+  "timestamp_utc": "2026-12-15T14:22:57Z",
   "server_bin": "C:\\Users\\Lenovo\\Documents\\ozygram\\ozygram\\target\\debug\\ozymem-server.exe",
   "tokenizer": {
     "library": "tiktoken",
@@ -13,10 +13,10 @@
   "fixed_context": {
     "agents_md": {
       "path": "AGENTS.md",
-      "bytes": 4897,
+      "bytes": 3431,
       "tokens": {
-        "cl100k_base": 1405,
-        "o200k_base": 1320
+        "cl100k_base": 855,
+        "o200k_base": 855
       }
     },
     "tools_list": {
@@ -26,7 +26,7 @@
         "cl100k_base": 943,
         "o200k_base": 1022
       },
-      "latency_ms": 13.307,
+      "latency_ms": 26.421,
       "per_tool": [
         {
           "name": "ozy_refactor",
@@ -79,8 +79,8 @@
       ]
     },
     "combined_fixed_tokens": {
-      "cl100k_base": 2348,
-      "o200k_base": 2342
+      "cl100k_base": 1798,
+      "o200k_base": 1877
     }
   },
   "operations": {
@@ -93,20 +93,20 @@
       "iterations": 5,
       "is_error": false,
       "response_text_tokens": {
-        "cl100k_base": 133,
-        "o200k_base": 133
+        "cl100k_base": 135,
+        "o200k_base": 135
       },
       "response_json_tokens": {
-        "cl100k_base": 162,
-        "o200k_base": 163
+        "cl100k_base": 164,
+        "o200k_base": 165
       },
       "response_chars": 463,
       "timing": {
         "samples": 5,
-        "latency_p50_ms": 56.479,
-        "latency_p95_ms": 79.318,
-        "latency_mean_ms": 64.36,
-        "cpu_mean_ms": 15.625,
+        "latency_p50_ms": 41.949,
+        "latency_p95_ms": 66.196,
+        "latency_mean_ms": 49.16,
+        "cpu_mean_ms": 9.375,
         "io_read_mean_bytes": 72412.6,
         "io_write_mean_bytes": 41659.6
       }
@@ -120,19 +120,19 @@
       "iterations": 4,
       "is_error": false,
       "response_text_tokens": {
-        "cl100k_base": 76,
-        "o200k_base": 78
+        "cl100k_base": 78,
+        "o200k_base": 80
       },
       "response_json_tokens": {
-        "cl100k_base": 105,
-        "o200k_base": 107
+        "cl100k_base": 107,
+        "o200k_base": 109
       },
       "response_chars": 304,
       "timing": {
         "samples": 4,
-        "latency_p50_ms": 12.979,
-        "latency_p95_ms": 26.337,
-        "latency_mean_ms": 16.076,
+        "latency_p50_ms": 17.616,
+        "latency_p95_ms": 24.971,
+        "latency_mean_ms": 16.583,
         "cpu_mean_ms": 7.812,
         "io_read_mean_bytes": 82353.0,
         "io_write_mean_bytes": 41492.2
@@ -158,9 +158,9 @@
       "response_chars": 56,
       "timing": {
         "samples": 3,
-        "latency_p50_ms": 7.068,
-        "latency_p95_ms": 7.614,
-        "latency_mean_ms": 7.148,
+        "latency_p50_ms": 8.454,
+        "latency_p95_ms": 11.908,
+        "latency_mean_ms": 9.202,
         "cpu_mean_ms": 0.0,
         "io_read_mean_bytes": 53511.0,
         "io_write_mean_bytes": 41275.0
@@ -187,10 +187,10 @@
       "response_chars": 4303,
       "timing": {
         "samples": 5,
-        "latency_p50_ms": 9.199,
-        "latency_p95_ms": 18.144,
-        "latency_mean_ms": 11.112,
-        "cpu_mean_ms": 6.25,
+        "latency_p50_ms": 9.616,
+        "latency_p95_ms": 14.379,
+        "latency_mean_ms": 10.974,
+        "cpu_mean_ms": 9.375,
         "io_read_mean_bytes": 81678.0,
         "io_write_mean_bytes": 60158.6
       }
@@ -215,10 +215,10 @@
       "response_chars": 930,
       "timing": {
         "samples": 5,
-        "latency_p50_ms": 8.754,
-        "latency_p95_ms": 15.113,
-        "latency_mean_ms": 9.86,
-        "cpu_mean_ms": 9.375,
+        "latency_p50_ms": 9.331,
+        "latency_p95_ms": 14.51,
+        "latency_mean_ms": 10.856,
+        "cpu_mean_ms": 6.25,
         "io_read_mean_bytes": 55155.4,
         "io_write_mean_bytes": 42137.4
       }
@@ -243,10 +243,10 @@
       "response_chars": 51,
       "timing": {
         "samples": 3,
-        "latency_p50_ms": 6.652,
-        "latency_p95_ms": 7.592,
-        "latency_mean_ms": 6.815,
-        "cpu_mean_ms": 0.0,
+        "latency_p50_ms": 6.722,
+        "latency_p95_ms": 7.532,
+        "latency_mean_ms": 6.974,
+        "cpu_mean_ms": 5.208,
         "io_read_mean_bytes": 53525.0,
         "io_write_mean_bytes": 41270.0
       }
@@ -272,10 +272,10 @@
       "response_chars": 284,
       "timing": {
         "samples": 4,
-        "latency_p50_ms": 9.724,
-        "latency_p95_ms": 12.59,
-        "latency_mean_ms": 9.774,
-        "cpu_mean_ms": 7.812,
+        "latency_p50_ms": 9.655,
+        "latency_p95_ms": 12.606,
+        "latency_mean_ms": 9.875,
+        "cpu_mean_ms": 11.719,
         "io_read_mean_bytes": 217404.0,
         "io_write_mean_bytes": 257857.0
       }
@@ -299,10 +299,10 @@
       "response_chars": 297,
       "timing": {
         "samples": 5,
-        "latency_p50_ms": 8.947,
-        "latency_p95_ms": 11.287,
-        "latency_mean_ms": 9.167,
-        "cpu_mean_ms": 0.0,
+        "latency_p50_ms": 7.219,
+        "latency_p95_ms": 7.582,
+        "latency_mean_ms": 7.298,
+        "cpu_mean_ms": 3.125,
         "io_read_mean_bytes": 59594.4,
         "io_write_mean_bytes": 44796.8
       }
@@ -315,28 +315,28 @@
       "iterations": 2,
       "is_error": false,
       "response_text_tokens": {
-        "cl100k_base": 303,
-        "o200k_base": 303
+        "cl100k_base": 309,
+        "o200k_base": 309
       },
       "response_json_tokens": {
-        "cl100k_base": 341,
-        "o200k_base": 342
+        "cl100k_base": 347,
+        "o200k_base": 348
       },
       "response_chars": 1117,
       "timing": {
         "samples": 2,
-        "latency_p50_ms": 479.7,
-        "latency_p95_ms": 573.59,
-        "latency_mean_ms": 526.645,
-        "cpu_mean_ms": 31.25,
-        "io_read_mean_bytes": 67906.0,
-        "io_write_mean_bytes": 75236.5
+        "latency_p50_ms": 5644.372,
+        "latency_p95_ms": 6886.694,
+        "latency_mean_ms": 6265.533,
+        "cpu_mean_ms": 70.312,
+        "io_read_mean_bytes": 74099.0,
+        "io_write_mean_bytes": 79305.5
       }
     }
   },
   "duplicate_detection": {
-    "first_latency_ms": 6.043,
-    "second_latency_ms": 11.562,
+    "first_latency_ms": 46.989,
+    "second_latency_ms": 50.034,
     "second_flagged": true,
     "second_tokens": {
       "cl100k_base": 74,

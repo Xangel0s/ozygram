@@ -51,7 +51,7 @@ class TokenBudgetRegressionTest(unittest.TestCase):
             tokens,
             AGENTS_MD_BUDGET_TOKENS,
             f"AGENTS.md grew to {tokens} tokens ({ENCODING}); budget is {AGENTS_MD_BUDGET_TOKENS}. "
-            "Move historical detail to docs/AGENT_ARCHITECTURE_HISTORY.md instead of expanding the guide.",
+            "Keep AGENTS.md operational and move detailed architecture notes to docs/ARCHITECTURE.md.",
         )
 
     def test_canonical_tools_list_stays_within_fixed_budget(self) -> None:
