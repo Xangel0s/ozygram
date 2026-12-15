@@ -106,7 +106,6 @@ No repository contents are uploaded by the Rust core. Do not commit `.ozymem/`; 
 - [Architecture](docs/ARCHITECTURE.md) - crates, storage, memory model, and limits
 - [MCP Tools](docs/MCP_TOOLS.md) - client setup, canonical tool reference, and troubleshooting
 - [Operations](docs/OPERATIONS.md) - CLI, configuration, data paths, builds, CI, and recovery
-- [Evidence](docs/EVIDENCE.md) - reproducible measurement artifacts and scope notes
 - [Agent Guide](AGENTS.md) - concise repository workflow rules for coding agents
 - [Changelog](CHANGELOG.md) - recent releases
 

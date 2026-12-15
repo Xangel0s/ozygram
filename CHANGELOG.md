@@ -14,7 +14,6 @@ All notable changes to Ozygram are documented in this file. The format follows [
 ## [0.3.2] - 2026-12-14
 
 ### Added
-- Evidence scripts and regression gates under `scripts/` (`bench_evidence.py`, `test_token_budget.py`, `verify_evidence_claims.py`) plus `bench/agent_e2e/run_bench.py` live-run harness.
 - Hybrid associative retrieval: FTS5 BM25 for observations/lessons, safe FTS query construction, 2-hop graph activation, confidence/recency/usage scoring, supersession and contradiction penalties, provenance tags, and adaptive `max_tokens` output budget.
 - Schema v6 migration with `.bak` snapshot, bidirectional Markdown sync by canonical id and content hash, conflict detection, delete tombstones, JSONL outbox bridge for optional adapters, Python bridge consumer, and `ozy_memory(action="sync_all")`.
 - Typed `contradicts` edge with ranking penalty and alert tag.
@@ -26,7 +25,7 @@ All notable changes to Ozygram are documented in this file. The format follows [
 - Stale SDD/plan tests and environment-sensitive formatter test race.
 
 ### Changed
-- Compact canonical six-tool schema fast path and cached telemetry duplicate detection/schema setup (see `docs/EVIDENCE.md`).
+- Compact canonical six-tool schema fast path and cached telemetry duplicate detection/schema setup.
 - Python brain package version `0.2.6`.
 
 ## [0.3.1] - 2026-11-21

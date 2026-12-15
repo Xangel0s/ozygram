@@ -40,8 +40,8 @@ jobs:
       - name: Run Ozy Brain Evaluation Harness
         run: python python/ozy-brain/tests/eval.py
 
-      - name: Verify Evidence Claims Gate
-        run: python scripts/verify_evidence_claims.py
+      - name: Verify Documentation Gate
+        run: python scripts/verify_docs.py
 
   rust-matrix:
     name: Rust Check & Test (${{ matrix.os }})

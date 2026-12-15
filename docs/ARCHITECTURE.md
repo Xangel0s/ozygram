@@ -75,4 +75,4 @@ Retrieval combines multiple signals rather than a single linear scan:
 - The Rust product is split across workspace crates and Python components; Python optional dependencies and external stores (ChromaDB/Postgres) are not required for the default Rust MCP workflow.
 - Legacy MCP aliases remain callable for compatibility but are hidden from the default `tools/list`. Use canonical tools unless maintaining compatibility.
 
-See [MCP Tools](MCP_TOOLS.md), [Operations](OPERATIONS.md), and [Evidence](EVIDENCE.md) for usage and validation details.
+See [MCP Tools](MCP_TOOLS.md) and [Operations](OPERATIONS.md) for usage and validation details.

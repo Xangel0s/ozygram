@@ -99,7 +99,7 @@ cargo test --workspace --tests
 # Python tests (optional dependency setup required)
 PYTHONPATH=python/ozy-brain python -m unittest discover -s python/ozy-brain/tests -v
 
-python scripts/verify_evidence_claims.py
+python scripts/verify_docs.py
 python scripts/test_token_budget.py
 ```
 

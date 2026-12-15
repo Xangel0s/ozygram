@@ -6,7 +6,7 @@
 - `crates/ozymem-server/`: MCP stdio server, canonical tools, formatting, telemetry, diagnostics.
 - `crates/ozymem-cli/`: `ozymem` / `ozygram` CLI, installer/init flows, doctor, stats, query, hooks, release support.
 - `python/ozy-brain/`: optional Python reasoning worker, scanner, and outbox/bridge utilities.
-- `scripts/` and `bench/`: verification gates and measurement harnesses.
+- `scripts/`: verification and utility scripts.
 
 ## Ozygram First Workflow
 When Ozygram MCP tools are available, prefer them over blind file dumping:
@@ -29,9 +29,9 @@ Canonical tools exposed by default: `ozy_explore`, `ozy_refactor`, `ozy_plan`, `
 - Add tests for behavior changes and keep existing contracts/MCP compatibility intact.
 
 ## Documentation Rules
-- Documentation must stay minimal and factual. Canonical docs are `README.md`, `AGENTS.md`, `CHANGELOG.md`, and `docs/{ARCHITECTURE,MCP_TOOLS,OPERATIONS,EVIDENCE}.md`.
-- Do not add historical architecture dumps, roadmaps, marketing pages, duplicate changelogs, or committed benchmark reports.
-- Do not add status/performance claims without a reproducible script and scope in `docs/EVIDENCE.md`.
+- Documentation must stay minimal and factual. Canonical docs are `README.md`, `AGENTS.md`, `CHANGELOG.md`, and `docs/{ARCHITECTURE,MCP_TOOLS,OPERATIONS}.md`.
+- Do not add historical architecture dumps, roadmaps, marketing pages, duplicate changelogs, synthetic benchmark artifacts, or committed benchmark reports.
+- Do not add performance or status claims without reproducible code/tests and an explicit scope; keep docs actionable rather than promotional.
 - When code, CLI flags, tool schemas, or workflows change, update the matching canonical doc and any affected links in the same change.
 - Keep `AGENTS.md` compact (the token-budget test enforces its size).
 
