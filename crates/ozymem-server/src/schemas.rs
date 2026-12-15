@@ -27,7 +27,7 @@ fn canonical_tool_definitions() -> Vec<mcp_common::ToolDefinition> {
         },
         mcp_common::ToolDefinition {
             name: "ozy_explore".into(),
-            description: "AST contracts, symbols, indexed search and dependency impact.".into(),
+            description: "AST contracts, symbols, indexed literal search and dependency impact. Use route for fuzzy intent; file_path scopes search.".into(),
             input_schema: json!({
                 "type": "object",
                 "properties": {
@@ -48,7 +48,7 @@ fn canonical_tool_definitions() -> Vec<mcp_common::ToolDefinition> {
         },
         mcp_common::ToolDefinition {
             name: "ozy_plan".into(),
-            description: "Topological plan, key contracts and blast radius for multi-module work.".into(),
+            description: "Topological plan, key contracts and blast radius for multi-module work. max_tokens is enforced on output.".into(),
             input_schema: json!({
                 "type": "object",
                 "properties": {
@@ -124,15 +124,18 @@ fn canonical_tool_definitions() -> Vec<mcp_common::ToolDefinition> {
         },
         mcp_common::ToolDefinition {
             name: "ozy_read_blob".into(),
-            description: "Read paginated slices from compacted outputs in .ozymem/blobs/.".into(),
+            description: "Read bounded paginated slices from compacted outputs in .ozymem/blobs/ (never re-compacted).".into(),
             input_schema: json!({
                 "type": "object",
                 "properties": {
-                    "blob_id": { "type": "string" },
+                    "blob_id": { "type": "string", "description": "Blob hash or ozymem://blob/<hash>." },
+                    "uri": { "type": "string", "description": "Alias for blob_id." },
                     "offset": { "type": "integer", "default": 0 },
-                    "limit": { "type": "integer", "default": 200 }
+                    "limit": { "type": "integer", "default": 200 },
+                    "start_line": { "type": "integer", "description": "1-based start line alias for offset." },
+                    "end_line": { "type": "integer", "description": "1-based inclusive end line." },
+                    "max_chars": { "type": "integer", "default": 12000 }
                 },
-                "required": ["blob_id"],
                 "additionalProperties": false
             }),
         },

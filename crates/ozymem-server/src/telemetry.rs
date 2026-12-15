@@ -232,17 +232,28 @@ fn recent_calls() -> &'static Mutex<HashMap<String, RecentCall>> {
     RECENT.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
+fn duplicate_alerts_disabled() -> bool {
+    matches!(
+        std::env::var("OZYGRAM_DISABLE_DUPLICATE_ALERTS").ok().as_deref(),
+        Some("1") | Some("true") | Some("TRUE") | Some("yes") | Some("YES")
+    )
+}
+
 /// True when the same tool+action+args was already executed with meaningful output
 /// within the recent loop-breaker window (120s) in this session.
 ///
 /// Uses the process-local recent-call cache so duplicate detection does not open
-/// SQLite on every tool call.
+/// SQLite on every tool call. Set `OZYGRAM_DISABLE_DUPLICATE_ALERTS=1` to disable
+/// cross-call alert injection while keeping telemetry.
 pub fn was_called_before(
     project_root: Option<&str>,
     tool: &str,
     action: &str,
     args_hash: &str,
 ) -> bool {
+    if duplicate_alerts_disabled() {
+        return false;
+    }
     let now = now_ms();
     let cutoff_ms = now.saturating_sub(120_000);
     let key = recent_key(project_root, tool, action, args_hash);

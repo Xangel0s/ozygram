@@ -24,6 +24,8 @@ cargo build --release
 
 Binaries are written under `target/release/`. The release workflow publishes platform archives and standalone `ozy-brain` assets tagged from `v*` tags.
 
+On Windows, a running MCP client or server can lock `ozymem-server.exe` while it is in use; stop the client/server (or use the installed copy under `~/.ozymem/bin`) before replacing the binary, then reload the client or start a new chat so cached tool schemas and instructions refresh. Remove hard-coded `OZYGRAM_PROJECT_ROOT` env values from global client configs when using multiple workspaces; `initialize` logs `[ALERT: WORKSPACE_ENV_CONFLICT]` and prefers the requested workspace folder.
+
 ## Initial workspace setup
 
 ```bash
@@ -63,10 +65,11 @@ Workspace settings can be inspected or set with `ozymem config` (stored in `.ozy
 
 Common flags used by the Rust server/core:
 
-- `OZYGRAM_PROJECT_ROOT` - explicit workspace root override.
+- `OZYGRAM_PROJECT_ROOT` - fallback workspace root only when `initialize` omits `workspaceFolders`/`rootUri`/`rootPath`; if it conflicts with a requested workspace the server logs `[ALERT: WORKSPACE_ENV_CONFLICT]` and uses the requested workspace.
 - `OZY_MINIMAL_MCP=1` / `OZYMEM_MINIMAL_TOOLS=1` - reduced canonical tool subset.
 - `OZYMEM_SHOW_LEGACY_TOOLS=1` / `OZYMEM_EXPOSE_ALL_TOOLS=1` - expose legacy or all `ozy_*` schemas.
 - `OZYMEM_DISABLE_TELEMETRY=1` - disable local telemetry writes.
+- `OZYGRAM_DISABLE_DUPLICATE_ALERTS=1` - disable automatic `DUPLICATE_QUERY_DETECTED` prefixes while keeping telemetry.
 - `OZYMEM_COMPACT_THRESHOLD_CHARS` - output compaction threshold (default 4000 characters).
 - `OZYMEM_TOOL_TIMEOUT_SECS` - tool timeout in seconds (default 15).
 - `OZYMEM_DISABLE_WATCHER=1` - disable live filesystem watcher.

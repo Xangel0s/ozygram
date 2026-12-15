@@ -83,21 +83,32 @@ pub(crate) fn handle_read_blob(
         .arguments
         .get("blob_id")
         .or_else(|| tool_call.arguments.get("uri"))
+        .or_else(|| tool_call.arguments.get("blob_uri"))
         .or_else(|| tool_call.arguments.get("path"))
         .and_then(Value::as_str)
-        .ok_or_else(|| anyhow::anyhow!("missing required parameter 'blob_id'"))?;
+        .ok_or_else(|| anyhow::anyhow!("missing required parameter 'blob_id' (or alias 'uri')"))?;
 
-    let offset = tool_call
-        .arguments
-        .get("offset")
-        .and_then(|v| v.as_u64().or_else(|| v.as_str().and_then(|s| s.parse::<u64>().ok())))
-        .unwrap_or(0) as usize;
+    let as_u64 = |key: &str| {
+        tool_call
+            .arguments
+            .get(key)
+            .and_then(|v| v.as_u64().or_else(|| v.as_str().and_then(|s| s.parse::<u64>().ok())))
+    };
 
-    let limit = tool_call
-        .arguments
-        .get("limit")
-        .and_then(|v| v.as_u64().or_else(|| v.as_str().and_then(|s| s.parse::<u64>().ok())))
-        .unwrap_or(200) as usize;
+    let mut offset = as_u64("offset").unwrap_or(0) as usize;
+    let mut limit = as_u64("limit").unwrap_or(200) as usize;
+    if let Some(start_line) = as_u64("start_line") {
+        offset = (start_line as usize).saturating_sub(1);
+        if let Some(end_line) = as_u64("end_line") {
+            limit = (end_line as usize).saturating_sub(start_line as usize).saturating_add(1);
+        }
+    } else if let Some(end_line) = as_u64("end_line") {
+        let current = offset + 1;
+        if end_line >= current as u64 {
+            limit = (end_line as usize).saturating_sub(current).saturating_add(1);
+        }
+    }
+    let max_chars = as_u64("max_chars").unwrap_or(12_000).max(256) as usize;
 
     let hash = if let Some(stripped) = blob_id.strip_prefix("blob://") {
         stripped.trim_start_matches(".ozymem/blobs/").trim_start_matches(".ozymem\\blobs\\").trim_end_matches(".txt")
@@ -134,17 +145,27 @@ pub(crate) fn handle_read_blob(
     let total_lines = lines.len();
 
     let start = offset.min(total_lines);
-    let end = (offset + limit).min(total_lines);
+    let mut end = start.min(total_lines);
+    let mut used_chars = 0usize;
+    while end < total_lines && end < start + limit {
+        let line_chars = lines[end].len() + usize::from(end > start);
+        if end > start && used_chars + line_chars > max_chars {
+            break;
+        }
+        used_chars += line_chars;
+        end += 1;
+    }
     let slice = &lines[start..end];
     let has_more = end < total_lines;
 
     let mut body = format!(
-        "[OZY_BLOB: {}] (Lines {}-{} of {}, has_more: {})\n\n",
+        "[OZY_BLOB: {}] (Lines {}-{} of {}, has_more: {}, max_chars: {})\n\n",
         hash,
-        if total_lines == 0 { 0 } else { start + 1 },
+        if total_lines == 0 { start } else { start + 1 },
         end,
         total_lines,
-        has_more
+        has_more,
+        max_chars
     );
     body.push_str(&slice.join("\n"));
 
@@ -153,7 +174,7 @@ pub(crate) fn handle_read_blob(
             "\n\n[NOTE: Use ozy_read_blob(blob_id=\"{}\", offset={}, limit={}) to continue reading.]",
             hash,
             end,
-            limit
+            limit.max(1)
         ));
     }
 

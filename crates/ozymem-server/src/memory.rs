@@ -807,7 +807,21 @@ pub async fn handle_memory_tool(
                                 }
                             }
                             let text = if emitted == 0 {
-                                "No entries found.".to_string()
+                                let root_label = backend
+                                    .project_path()
+                                    .unwrap_or_else(|| "unknown".to_string());
+                                let db_hint = format!(
+                                    "{}/.ozymem/memory.db",
+                                    root_label.replace('\\', "/").trim_end_matches('/')
+                                );
+                                format!(
+                                    "No entries found. query='{}' root={} db={} scope={} kind={}\n[NOTE: Seed or save a lesson with ozy_memory(action='save', kind='gotcha', title='...', content='...').]",
+                                    clip_text(query, 80),
+                                    root_label,
+                                    db_hint,
+                                    scope.unwrap_or("project"),
+                                    kind_filter.unwrap_or("any")
+                                )
                             } else {
                                 let mut header = format!(
                                     "[STATUS: ACTIVE] Hybrid memory results for '{}' ({} shown, sources fused by RRF: fts5_bm25/vector_semantic/graph)\n",

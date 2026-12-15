@@ -920,19 +920,51 @@ pub(crate) async fn inspect_excel_data(
     max_rows: usize,
     max_text_len: usize,
 ) -> anyhow::Result<String> {
+    let path_owned = path_arg.map(str::to_string);
+    let project_root = backend.and_then(|b| b.project_path());
+    // Synchronous ZIP/XML parsing must never block the Tokio worker or the 15s MCP timeout wrapper.
+    tokio::task::spawn_blocking(move || {
+        inspect_excel_data_sync(
+            path_owned.as_deref(),
+            project_root.as_deref(),
+            max_rows,
+            max_text_len,
+        )
+    })
+    .await
+    .map_err(|e| anyhow::anyhow!("[ALERT: TIMEOUT_PREVENTED] excel_data worker failed: {e}"))?
+}
+
+const MAX_EXCEL_XML_BYTES: usize = 32 * 1024 * 1024;
+const MAX_EXCEL_ARCHIVE_ENTRIES: usize = 2_000;
+
+fn read_excel_entry_limited<R: Read>(reader: &mut R, max_bytes: usize) -> anyhow::Result<String> {
+    let mut bytes = Vec::new();
+    reader.take((max_bytes as u64) + 1).read_to_end(&mut bytes)?;
+    if bytes.len() > max_bytes {
+        anyhow::bail!(
+            "[ALERT: EXCEL_DATA_LIMIT] XML entry exceeds {} bytes; narrow the workbook or raise limits",
+            max_bytes
+        );
+    }
+    Ok(String::from_utf8(bytes)?)
+}
+
+fn inspect_excel_data_sync(
+    path_arg: Option<&str>,
+    project_root: Option<&str>,
+    max_rows: usize,
+    max_text_len: usize,
+) -> anyhow::Result<String> {
     let target_path = if let Some(p) = path_arg {
         let clean = p.trim().trim_matches(|c| c == '"' || c == '\'');
         let pb = PathBuf::from(clean);
         if pb.is_absolute() && pb.exists() {
             pb
-        } else if let Some(b) = backend {
-            if let Some(proj) = b.project_path() {
-                let candidate = Path::new(&proj).join(clean);
-                if candidate.exists() {
-                    candidate
-                } else {
-                    pb
-                }
+        } else if let Some(proj) = project_root {
+            let candidate = Path::new(proj).join(clean);
+            if candidate.exists() {
+                candidate
             } else {
                 pb
             }
@@ -940,8 +972,7 @@ pub(crate) async fn inspect_excel_data(
             pb
         }
     } else {
-        let root = backend
-            .and_then(|b| b.project_path())
+        let root = project_root
             .map(PathBuf::from)
             .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
         let mut found = None;
@@ -971,6 +1002,13 @@ pub(crate) async fn inspect_excel_data(
         Ok(a) => a,
         Err(e) => return Ok(format!("[FAIL] Corrupted or invalid .xlsx (ZIP) archive {}: {}\n", target_path.display(), e)),
     };
+    if archive.len() > MAX_EXCEL_ARCHIVE_ENTRIES {
+        return Ok(format!(
+            "[ALERT: EXCEL_DATA_LIMIT] Workbook has {} ZIP entries (limit {}); refusing unbounded inspection.\n",
+            archive.len(),
+            MAX_EXCEL_ARCHIVE_ENTRIES
+        ));
+    }
 
     // Find all archive entry names
     let all_names: Vec<String> = (0..archive.len())
@@ -985,26 +1023,24 @@ pub(crate) async fn inspect_excel_data(
         .cloned();
     if let Some(sst_name) = sst_entry {
         if let Ok(mut entry) = archive.by_name(&sst_name) {
-            let mut xml = String::new();
-            if entry.read_to_string(&mut xml).is_ok() {
-                let mut pos = 0;
-                while let Some(si_start) = xml[pos..].find("<si") {
-                    let abs_si = pos + si_start;
-                    let Some(si_end) = xml[abs_si..].find("</si>") else { break };
-                    let si_slice = &xml[abs_si..abs_si + si_end];
-                    let mut s = String::new();
-                    let mut t_pos = 0;
-                    while let Some(t_idx) = si_slice[t_pos..].find("<t") {
-                        let abs_t = t_pos + t_idx;
-                        let Some(tag_close) = si_slice[abs_t..].find('>') else { break };
-                        let content_start = abs_t + tag_close + 1;
-                        let Some(t_end) = si_slice[content_start..].find("</t>") else { break };
-                        s.push_str(&si_slice[content_start..content_start + t_end]);
-                        t_pos = content_start + t_end + 4;
-                    }
-                    shared_strings.push(decode_xml_entities(&s));
-                    pos = abs_si + si_end + 5;
+            let xml = read_excel_entry_limited(&mut entry, MAX_EXCEL_XML_BYTES)?;
+            let mut pos = 0;
+            while let Some(si_start) = xml[pos..].find("<si") {
+                let abs_si = pos + si_start;
+                let Some(si_end) = xml[abs_si..].find("</si>") else { break };
+                let si_slice = &xml[abs_si..abs_si + si_end];
+                let mut s = String::new();
+                let mut t_pos = 0;
+                while let Some(t_idx) = si_slice[t_pos..].find("<t") {
+                    let abs_t = t_pos + t_idx;
+                    let Some(tag_close) = si_slice[abs_t..].find('>') else { break };
+                    let content_start = abs_t + tag_close + 1;
+                    let Some(t_end) = si_slice[content_start..].find("</t>") else { break };
+                    s.push_str(&si_slice[content_start..content_start + t_end]);
+                    t_pos = content_start + t_end + 4;
                 }
+                shared_strings.push(decode_xml_entities(&s));
+                pos = abs_si + si_end + 5;
             }
         }
     }
@@ -1017,15 +1053,13 @@ pub(crate) async fn inspect_excel_data(
         .cloned();
     if let Some(wb_name) = wb_entry {
         if let Ok(mut entry) = archive.by_name(&wb_name) {
-            let mut xml = String::new();
-            if entry.read_to_string(&mut xml).is_ok() {
-                let sheet_re = Regex::new(r#"<sheet\s+[^>]*name="([^"]+)"[^>]*sheetId="([^"]+)""#)?;
-                for cap in sheet_re.captures_iter(&xml) {
-                    let name = cap.get(1).map(|m| m.as_str().to_string()).unwrap_or_default();
-                    let id = cap.get(2).map(|m| m.as_str().to_string()).unwrap_or_default();
-                    sheet_names.insert(format!("sheet{}.xml", id), name.clone());
-                    sheet_names.insert(format!("xl/worksheets/sheet{}.xml", id), name);
-                }
+            let xml = read_excel_entry_limited(&mut entry, MAX_EXCEL_XML_BYTES)?;
+            let sheet_re = Regex::new(r#"<sheet\s+[^>]*name="([^"]+)"[^>]*sheetId="([^"]+)""#)?;
+            for cap in sheet_re.captures_iter(&xml) {
+                let name = cap.get(1).map(|m| m.as_str().to_string()).unwrap_or_default();
+                let id = cap.get(2).map(|m| m.as_str().to_string()).unwrap_or_default();
+                sheet_names.insert(format!("sheet{}.xml", id), name.clone());
+                sheet_names.insert(format!("xl/worksheets/sheet{}.xml", id), name);
             }
         }
     }
@@ -1062,10 +1096,10 @@ pub(crate) async fn inspect_excel_data(
             .cloned()
             .unwrap_or_else(|| base_name.to_string());
 
-        let mut content = String::new();
-        if let Ok(mut entry) = archive.by_name(sheet_entry_name) {
-            let _ = entry.read_to_string(&mut content);
-        }
+        let content = match archive.by_name(sheet_entry_name) {
+            Ok(mut entry) => read_excel_entry_limited(&mut entry, MAX_EXCEL_XML_BYTES)?,
+            Err(_) => String::new(),
+        };
 
         // Fast dimension extraction without regex
         let dimension = if let Some(dim_pos) = content.find("<dimension") {
@@ -1370,8 +1404,7 @@ pub(crate) async fn inspect_excel_data(
                     .unwrap_or_else(|| sheet_file.to_string());
 
                 if let Ok(mut rel_entry) = archive.by_name(entry_name) {
-                    let mut rel_xml = String::new();
-                    if rel_entry.read_to_string(&mut rel_xml).is_ok() {
+                    if let Ok(rel_xml) = read_excel_entry_limited(&mut rel_entry, MAX_EXCEL_XML_BYTES) {
                         let rel_re = Regex::new(r#"<Relationship\s+[^>]*Type="[^"]*relationships/drawing"[^>]*Target="([^"]+)""#);
                         if let Ok(re) = rel_re {
                             for cap in re.captures_iter(&rel_xml) {
@@ -1394,10 +1427,10 @@ pub(crate) async fn inspect_excel_data(
         body.push_str("## Drawing Anchors & TextBoxes (OpenXML Drawings)\n\n");
 
         for drawing_entry in &drawing_entries {
-            let mut draw_content = String::new();
-            if let Ok(mut entry) = archive.by_name(drawing_entry) {
-                let _ = entry.read_to_string(&mut draw_content);
-            }
+            let draw_content = match archive.by_name(drawing_entry) {
+                Ok(mut entry) => read_excel_entry_limited(&mut entry, MAX_EXCEL_XML_BYTES).unwrap_or_default(),
+                Err(_) => String::new(),
+            };
 
             let mapped_sheet = drawing_to_sheet
                 .get(drawing_entry)
@@ -1548,5 +1581,22 @@ pub(crate) async fn inspect_excel_data(
     ));
 
     Ok(body)
+}
+
+#[cfg(test)]
+mod excel_limit_tests {
+    use super::*;
+
+    #[test]
+    fn read_excel_entry_limited_enforces_byte_cap() {
+        let bytes = vec![b'a'; 64];
+        let mut reader = &bytes[..];
+        let err = read_excel_entry_limited(&mut reader, 16).unwrap_err().to_string();
+        assert!(err.contains("EXCEL_DATA_LIMIT"), "unexpected error: {err}");
+
+        let mut small = &bytes[..8];
+        let text = read_excel_entry_limited(&mut small, 16).unwrap();
+        assert_eq!(text, "aaaaaaaa");
+    }
 }
 

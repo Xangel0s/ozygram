@@ -77,12 +77,6 @@ pub async fn handle_refactor(
         .and_then(Value::as_str);
 
     let mut out = String::new();
-    let mode_tag = if is_apply { "APPLIED" } else { "SIMULATE_RAM" };
-
-    out.push_str(&format!(
-        "[OZY_REFACTOR: {}] {} | Impact: {} file(s)\n",
-        mode_tag, resolved, impact_data.len()
-    ));
     if !impact_data.is_empty() {
         out.push_str(&impact_str);
         out.push('\n');
@@ -114,6 +108,7 @@ pub async fn handle_refactor(
     }
 
     let mut has_error = false;
+    let mut disk_written = false;
 
     if let (Some(target_code), Some(replacement)) = (target_code_opt, replacement_opt) {
         let patch_res = ozymem_parser::apply_fuzzy_ast_patch(
@@ -137,6 +132,7 @@ pub async fn handle_refactor(
             if is_apply {
                 if let Some(ref patched_str) = patch_res.patched_content {
                     fs::write(&effective, patched_str)?;
+                    disk_written = true;
                     out.push_str("[DISK: WRITTEN]\n");
                 }
             } else {
@@ -170,16 +166,42 @@ pub async fn handle_refactor(
             if let Some(first) = rep_res.content.first() {
                 out.push_str(&first.text);
             }
+            if rep_res.is_error == Some(true) {
+                has_error = true;
+            } else {
+                disk_written = true;
+            }
         }
     } else {
         return Ok(ToolCallResult {
             content: vec![ContentBlock {
                 kind: "text",
-                text: "[ALERT: MISSING_CODE] Provide 'target_code' and 'replacement', or 'target_symbol' and 'candidate_code'.".to_string(),
+                text: "[ALERT: MISSING_CODE] Provide 'target_code' and 'replacement', or 'target_symbol' and 'candidate_code'. Example: ozy_refactor(file_path=\"src/app.py\", action=\"simulate\", target_code=\"return 1\", replacement=\"return 2\") or target_symbol=\"handler\" + candidate_code=\"def handler(...): ...\". Run action='simulate' first; use action='apply' only after SAFE_TO_APPLY.".to_string(),
             }],
             is_error: Some(true),
         });
     }
+
+    let header = if has_error {
+        format!(
+            "[OZY_REFACTOR: FAILED] {} | Impact: {} file(s) | [DIG: NOT_WRITTEN]\n",
+            resolved,
+            impact_data.len()
+        )
+    } else if is_apply && disk_written {
+        format!(
+            "[OZY_REFACTOR: APPLIED] {} | Impact: {} file(s)\n",
+            resolved,
+            impact_data.len()
+        )
+    } else {
+        format!(
+            "[OZY_REFACTOR: SIMULATE_RAM] {} | Impact: {} file(s)\n",
+            resolved,
+            impact_data.len()
+        )
+    };
+    let out = format!("{}{}", header, out);
 
     let mut content_blocks = vec![ContentBlock {
         kind: "text",
@@ -411,15 +433,24 @@ pub async fn handle_explore(
                 .and_then(Value::as_str);
 
             let matches = backend.search_literal(query, path_prefix, false, false, 5000, max_matches, 2)?;
+            let root_label = backend.project_path().unwrap_or_else(|| "unknown".to_string());
+            let indexed_count = backend.list_all_files().map(|f| f.len()).unwrap_or(0);
+            let scope_label = path_prefix.unwrap_or("<project>");
             if matches.matches.is_empty() {
-                let root_label = backend.project_path().unwrap_or_else(|| "unknown".to_string());
-                let indexed_count = backend.list_all_files().map(|f| f.len()).unwrap_or(0);
+                let literal_hint = if query.split_whitespace().count() > 1 {
+                    " Multi-word search is literal; try one identifier or ozy_explore(action='route', query=...)."
+                } else {
+                    " Try ozy_explore(action='symbol', symbol_name=...) or ozy_explore(action='task', query=...)."
+                };
                 format!(
-                    "No occurrences found for '{}' (root={}, indexed={} files).",
-                    query, root_label, indexed_count
+                    "No occurrences found for '{}' (literal search; root={}, scope={}, indexed={} files).{}",
+                    query, root_label, scope_label, indexed_count, literal_hint
                 )
             } else {
-                let mut out = format!("Found {} occurrence(s) for '{}':\n", matches.matches.len(), query);
+                let mut out = format!(
+                    "Search root='{}' scope='{}' indexed={} files (literal)\nFound {} occurrence(s) for '{}':\n",
+                    root_label, scope_label, indexed_count, matches.matches.len(), query
+                );
                 for m in matches.matches {
                     out.push_str(&format!("  - {}:{} - {}\n", m.file_path, m.line_number, m.line_content.trim()));
                 }
@@ -480,7 +511,7 @@ pub async fn handle_explore(
                     out.push_str(&format!("{:4} | {}\n", start + idx, line));
                 }
                 out.push_str("--------------------------------------------------\n");
-                out
+                crate::unified::attach_project_alerts(backend, file_path, out, 600)
             }
         }
         "capability_map" => {
@@ -542,7 +573,7 @@ pub async fn handle_explore(
                 neighbors.as_ref(),
                 last_git.as_deref(),
             );
-            formatted
+            crate::unified::attach_project_alerts(backend, file_path, formatted, 600)
         }
     };
 

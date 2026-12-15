@@ -10,6 +10,76 @@ use crate::formatters::{build_architecture_report, get_last_commit, build_ozy_pr
 use crate::projects::handle_ozy_project_readonly;
 use crate::state::{error_response, ok_response, resolve_project_root, Notifier};
 
+fn truncate_alert_text(text: &str, max_chars: usize) -> String {
+    if text.len() <= max_chars {
+        return text.to_string();
+    }
+    let mut cut = max_chars.min(text.len());
+    while cut > 0 && !text.is_char_boundary(cut) {
+        cut -= 1;
+    }
+    format!("{}\n...[alert truncated]", &text[..cut])
+}
+
+/// Shared preventive-alert block for canonical exploration/refactor flows.
+/// Wires gotchas, amygdala reflexes and one procedural playbook into a bounded prefix.
+pub(crate) fn attach_project_alerts(
+    backend: &GraphBackend,
+    file_path: &str,
+    base_text: String,
+    max_tokens: usize,
+) -> String {
+    let mut alerts = String::new();
+    if let Some(gotchas_alert) = backend.format_applicable_gotchas_alert(file_path) {
+        alerts.push_str(&gotchas_alert);
+    }
+    if let Ok(reflexes) = backend.get_amygdala_reflexes_for_file(file_path) {
+        let active: Vec<_> = reflexes.into_iter().filter(|r| r.threat_score >= 0.70).take(3).collect();
+        if !active.is_empty() {
+            if !alerts.is_empty() {
+                alerts.push_str("\n\n");
+            }
+            alerts.push_str("[ALERT: AMYGDALA_REFLEX - HIGH_FRAGILITY]\n");
+            for reflex in active {
+                let symbol_label = if reflex.symbol_name.trim().is_empty() {
+                    "file-level"
+                } else {
+                    &reflex.symbol_name
+                };
+                alerts.push_str(&format!(
+                    "- Symbol: '{}' | Threat Score: {:.2} (Occurrences: {})\n  Pain Trigger: {}\n  Antidote Directive: {}\n",
+                    symbol_label, reflex.threat_score, reflex.occurrences, reflex.pain_trigger, reflex.antidote_directive
+                ));
+            }
+        }
+    }
+    if let Ok(habits) = backend.get_procedural_habits_for_file(file_path) {
+        if let Some(habit) = habits
+            .into_iter()
+            .find(|h| h.confidence >= 0.70 && !h.subsequent_files.is_empty())
+        {
+            if !alerts.is_empty() {
+                alerts.push_str("\n\n");
+            }
+            alerts.push_str(&format!(
+                "[PROCEDURAL_PLAYBOOK_DETECTED (Confidence: {:.0}% | Occurrences: {})]\nWhen modifying '{}', this repository follows the sequential workflow:\n1. {} (Current)\n",
+                habit.confidence * 100.0,
+                habit.occurrences,
+                file_path,
+                file_path
+            ));
+            for (idx, sub_file) in habit.subsequent_files.iter().take(6).enumerate() {
+                alerts.push_str(&format!("{}. {} (Pending)\n", idx + 2, sub_file));
+            }
+        }
+    }
+    if alerts.is_empty() {
+        return base_text;
+    }
+    let alerts = truncate_alert_text(&alerts, max_tokens.max(128).saturating_mul(4));
+    format!("{}\n\n{}", alerts, base_text)
+}
+
 pub async fn handle_unified_tool(
     id: Value,
     backend: &GraphBackend,
@@ -697,6 +767,12 @@ pub async fn handle_ozy_plan(
         .filter(|s| !s.is_empty())
         .ok_or_else(|| anyhow::anyhow!("[ALERT: BAD_REQUEST] 'goal' es requerido para ozy_plan."))?;
 
+    let max_tokens = tool_call
+        .arguments
+        .get("max_tokens")
+        .and_then(Value::as_u64)
+        .unwrap_or(4000) as usize;
+
     let brain_report = match crate::brain::handle_ozy_brain(backend, tool_call, "plan").await {
         Ok(r) => r,
         Err(e) => format!("[ALERT: BRAIN_FALLBACK] Could not execute brain planner: {e}"),
@@ -830,6 +906,19 @@ pub async fn handle_ozy_plan(
         final_text.push_str(&serde_json::to_string_pretty(&partition_json)?);
         final_text.push_str("\n```\n");
     }
+
+    if all_affected.is_empty() {
+        let root_label = root_opt.unwrap_or_else(|| "unknown".to_string());
+        if !final_text.contains("NO_TARGETS_FOUND") {
+            final_text.push_str(&format!(
+                "\n> [ALERT: NO_TARGETS_FOUND] No se identificaron archivos objetivo en {} (root={}). Usa ozy_explore(action='task', query=goal) o pasa file_path.\n",
+                goal, root_label
+            ));
+        } else {
+            final_text.push_str(&format!("\n> Root analizado: {} (sin archivos objetivo).\n", root_label));
+        }
+    }
+    let final_text = crate::brain::truncate_to_token_budget(final_text, max_tokens);
 
     Ok(ToolCallResult {
         content: vec![ContentBlock {

@@ -56,7 +56,18 @@ pub async fn handle_request(
 
     let response = match request.method.as_str() {
         "initialize" => {
-            let project_path = crate::state::resolve_workspace_from_params(request.params.as_ref())
+            let explicit_workspace =
+                crate::state::requested_workspace_from_params(request.params.as_ref());
+            if let Some(ref requested) = explicit_workspace {
+                if let Some(conflict) = crate::state::workspace_env_conflict(
+                    requested,
+                    std::env::var("OZYGRAM_PROJECT_ROOT").ok().as_deref(),
+                ) {
+                    eprintln!("[ozymem] {conflict}");
+                }
+            }
+            let project_path = explicit_workspace
+                .or_else(|| crate::state::resolve_workspace_from_params(request.params.as_ref()))
                 .or_else(|| {
                     if let Ok(cwd) = std::env::current_dir() {
                         if crate::state::is_ide_install_dir(&cwd) {
@@ -172,6 +183,9 @@ paging_threshold = 4000"#.to_string()
                 project_path.display()
             );
             eprintln!("[ozymem] {init_msg}");
+            if let Ok(exe) = std::env::current_exe() {
+                eprintln!("[ozymem] binary: {}", exe.display());
+            }
             eprintln!("[ozymem] Ready (project DB at {})", project_path.display());
 
             let gb_warm = backend.clone();
@@ -973,7 +987,10 @@ paging_threshold = 4000"#.to_string()
             };
 
             let project_path = backend.project_path();
-            crate::formatters::compact_tool_output(&mut result.content, project_path.as_deref());
+            // Never re-compact blob reads: the caller explicitly requested a bounded blob page.
+            if !matches!(tool_call.name.as_str(), "ozy_read_blob" | "read_blob") {
+                crate::formatters::compact_tool_output(&mut result.content, project_path.as_deref());
+            }
 
             Some(ok_response(id, serde_json::to_value(result)?))
         }

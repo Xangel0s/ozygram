@@ -441,7 +441,7 @@ pub(crate) async fn handle_ozy_brain(
         Some(&raw_resp_str),
     );
 
-    Ok(format_ozy_brain_response(&response))
+    Ok(format_ozy_brain_response_budget(&response, max_tokens))
 }
 
 pub(crate) fn build_ozy_brain_git_context(project_path: &Path, limit: usize) -> Value {
@@ -1076,7 +1076,28 @@ pub fn resolve_ozy_brain_dir() -> Option<PathBuf> {
     None
 }
 
+/// Enforces the `max_tokens` contract advertised by `ozy_plan` (chars/4 heuristic).
+pub fn truncate_to_token_budget(text: String, max_tokens: usize) -> String {
+    let max_chars = max_tokens.saturating_mul(4).max(64);
+    if text.len() <= max_chars {
+        return text;
+    }
+    let suffix = format!(
+        "\n...[truncated to ~{max_tokens} tokens; narrow the goal or remove verbose=true]"
+    );
+    let budget = max_chars.saturating_sub(suffix.len()).max(16);
+    let mut cut = budget.min(text.len());
+    while cut > 0 && !text.is_char_boundary(cut) {
+        cut -= 1;
+    }
+    format!("{}{}", &text[..cut], suffix)
+}
+
 pub fn format_ozy_brain_response(value: &Value) -> String {
+    format_ozy_brain_response_budget(value, 4000)
+}
+
+pub fn format_ozy_brain_response_budget(value: &Value, max_tokens: usize) -> String {
     if let Some(error) = value.get("error").and_then(Value::as_str) {
         return format!("Ozy Brain error: {error}");
     }
@@ -1102,8 +1123,10 @@ pub fn format_ozy_brain_response(value: &Value) -> String {
             body.push_str("> [ALERT: CROSS_PROJECT_FILTERED] Ignored external-repo suggestions from brain cache.\n\n");
         }
 
+        let mut has_targets = false;
         if let Some(steps) = structured.and_then(|s| s.get("topological_edit_sequence").and_then(Value::as_array)) {
             if !steps.is_empty() {
+                has_targets = true;
                 body.push_str("### Target Files & Edit Sequence\n");
                 for item in steps.iter().take(5) {
                     let step = item.get("step").and_then(Value::as_i64).unwrap_or(1);
@@ -1117,12 +1140,16 @@ pub fn format_ozy_brain_response(value: &Value) -> String {
             }
         } else if let Some(plan_items) = value.get("plan").and_then(Value::as_array) {
             if !plan_items.is_empty() {
+                has_targets = true;
                 body.push_str("### Recommended Plan\n");
                 for item in plan_items.iter().filter_map(Value::as_str).take(4) {
                     body.push_str(&format!("- {item}\n"));
                 }
                 body.push('\n');
             }
+        }
+        if !has_targets {
+            body.push_str("> [ALERT: NO_TARGETS_FOUND] No se identificaron archivos objetivo. Ejecuta ozy_explore(action='task', query=goal) o proporciona file_path.\n\n");
         }
 
         let blast = structured.and_then(|s| s.get("blast_radius_analysis").and_then(Value::as_object));
@@ -1148,7 +1175,7 @@ pub fn format_ozy_brain_response(value: &Value) -> String {
             }
         }
 
-        return body;
+        return truncate_to_token_budget(body, max_tokens);
     }
 
     let mut body = format!("# Ozy Brain: {action}\n\n{summary}\n\nConfidence: {confidence:.2}\n");
@@ -1470,7 +1497,7 @@ pub fn format_ozy_brain_response(value: &Value) -> String {
         }
     }
     body.push_str("\nSafe mode: advisory only; no files or commands were modified by Python.\n");
-    body
+    truncate_to_token_budget(body, max_tokens)
 }
 
 fn format_critique_block(critique: &Value, body: &mut String) {

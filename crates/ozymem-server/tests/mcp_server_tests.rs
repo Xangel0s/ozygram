@@ -4590,6 +4590,28 @@ Always use context manager with SessionLocal() as db.
         assert!(ctx_text.contains("SQLAlchemy connection pool leak"));
         assert!(ctx_text.contains("Always use context manager with SessionLocal() as db."));
 
+        // 5b. Canonical ozy_explore(contracts) must expose the same preventive gotcha alert.
+        let explore_req = mcp_common::JsonRpcRequest {
+            jsonrpc: "2.0".to_string(),
+            id: Some(json!(6)),
+            method: "tools/call".to_string(),
+            params: Some(json!({
+                "name": "ozy_explore",
+                "arguments": {
+                    "action": "contracts",
+                    "file_path": "app/db.py"
+                }
+            })),
+        };
+        let explore_resp = handle_request(&backend_ref, explore_req, None, None).await.unwrap().unwrap();
+        assert!(explore_resp.error.is_none());
+        let explore_text = explore_resp.result.unwrap()["content"][0]["text"].as_str().unwrap().to_string();
+        assert!(
+            explore_text.contains("[ALERT: GOTCHA_PREVENTION"),
+            "canonical explore must inject gotcha alerts: {explore_text}"
+        );
+        assert!(explore_text.contains("SQLAlchemy connection pool leak"));
+
         // 6. Call ozy_memory action=export_markdown to export all lessons of kind gotcha
         let export_req = mcp_common::JsonRpcRequest {
             jsonrpc: "2.0".to_string(),
@@ -4831,6 +4853,125 @@ Always use context manager with SessionLocal() as db.
         assert!(verbose_output.contains("## Execution Policy"));
         assert!(verbose_output.contains("rust_authority: true"));
         assert!(verbose_output.contains("Can Do Without Confirmation"));
+    }
+
+    #[test]
+    fn test_ozy_brain_plan_budget_and_no_targets() {
+        use ozymem_server::brain::{format_ozy_brain_response_budget, truncate_to_token_budget};
+
+        let steps: Vec<Value> = (1..=40)
+            .map(|i| {
+                json!({
+                    "step": i,
+                    "file": format!("C:/repo/src/very/long/path/module_{i}.ts"),
+                    "action": "Refactor service with a long descriptive action ".repeat(3)
+                })
+            })
+            .collect();
+        let payload = json!({
+            "action": "plan",
+            "summary": "Large plan",
+            "confidence": 0.88,
+            "structured_plan": {
+                "goal": "Refactor payments",
+                "topological_edit_sequence": steps,
+                "blast_radius_analysis": { "risk_tier": "high", "total_blast_radius": 40 }
+            }
+        });
+        let bounded = format_ozy_brain_response_budget(&payload, 120);
+        assert!(
+            bounded.len() <= 120 * 4,
+            "plan exceeded max_tokens budget: {} chars",
+            bounded.len()
+        );
+        assert!(bounded.contains("truncated"), "expected truncation marker: {bounded}");
+        assert!(bounded.contains("**Goal**: Refactor payments"));
+
+        let empty = json!({
+            "action": "plan",
+            "confidence": 0.88,
+            "structured_plan": {
+                "goal": "Nothing matches",
+                "topological_edit_sequence": []
+            }
+        });
+        let empty_output = format_ozy_brain_response_budget(&empty, 400);
+        assert!(empty_output.contains("[ALERT: NO_TARGETS_FOUND]"));
+
+        let huge = "a".repeat(1000);
+        assert!(truncate_to_token_budget(huge, 50).len() <= 50 * 4);
+    }
+
+    #[tokio::test]
+    async fn test_workspace_selection_prefers_initialize_and_reports_env_conflict() {
+        let tmp_root = std::env::temp_dir().join(format!("ozymem_test_ws_pref_{}", std::process::id()));
+        let other_root = std::env::temp_dir().join(format!("ozymem_test_ws_other_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp_root);
+        let _ = std::fs::remove_dir_all(&other_root);
+        std::fs::create_dir_all(&tmp_root).unwrap();
+        std::fs::create_dir_all(&other_root).unwrap();
+        std::fs::write(tmp_root.join("Cargo.toml"), "[package]\nname=\"ws\"\n").unwrap();
+        std::fs::write(other_root.join("Cargo.toml"), "[package]\nname=\"other\"\n").unwrap();
+
+        let uri = format!("file:///{}", tmp_root.to_string_lossy().replace('\\', "/"));
+        let params = json!({
+            "workspaceFolders": [{ "uri": uri, "name": "ws" }]
+        });
+        let resolved = requested_workspace_from_params(Some(&params)).unwrap();
+        assert_eq!(resolved.canonicalize().unwrap(), tmp_root.canonicalize().unwrap());
+        assert!(workspace_env_conflict(&resolved, Some(&other_root.to_string_lossy())).is_some());
+        assert!(workspace_env_conflict(&resolved, Some(&tmp_root.to_string_lossy())).is_none());
+
+        let _ = std::fs::remove_dir_all(&tmp_root);
+        let _ = std::fs::remove_dir_all(&other_root);
+    }
+
+    #[tokio::test]
+    async fn test_ozy_refactor_failed_apply_does_not_claim_applied() {
+        let backend: Arc<RwLock<Option<GraphBackend>>> = Arc::new(RwLock::new(None));
+        let tmp_root = std::env::temp_dir().join(format!("ozymem_test_failed_apply_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp_root);
+        std::fs::create_dir_all(&tmp_root).unwrap();
+        std::fs::write(tmp_root.join("app.py"), "def hello():\n    return 1\n").unwrap();
+
+        let uri = format!("file:///{}", tmp_root.to_string_lossy().replace('\\', "/"));
+        let init_req = mcp_common::JsonRpcRequest {
+            jsonrpc: "2.0".to_string(),
+            id: Some(json!(1)),
+            method: "initialize".to_string(),
+            params: Some(json!({
+                "protocolVersion": "2024-11-05",
+                "rootUri": uri,
+                "capabilities": {}
+            })),
+        };
+        handle_request(&backend, init_req, None, None).await.unwrap();
+
+        let req = mcp_common::JsonRpcRequest {
+            jsonrpc: "2.0".to_string(),
+            id: Some(json!(2)),
+            method: "tools/call".to_string(),
+            params: Some(json!({
+                "name": "ozy_refactor",
+                "arguments": {
+                    "action": "apply",
+                    "file_path": "app.py",
+                    "target_code": "def missing():\n    return 0",
+                    "replacement": "def missing():\n    return 1"
+                }
+            })),
+        };
+        let resp = handle_request(&backend, req, None, None).await.unwrap().unwrap();
+        let result = resp.result.unwrap();
+        assert_eq!(result["isError"], true);
+        let text = result["content"][0]["text"].as_str().unwrap();
+        assert!(text.starts_with("[OZY_REFACTOR: FAILED]"), "got: {text}");
+        assert!(!text.contains("[OZY_REFACTOR: APPLIED]"), "failed apply claimed success: {text}");
+        assert!(text.contains("[DIG: NOT_WRITTEN]"));
+        let disk_content = std::fs::read_to_string(tmp_root.join("app.py")).unwrap();
+        assert_eq!(disk_content, "def hello():\n    return 1\n");
+
+        let _ = std::fs::remove_dir_all(&tmp_root);
     }
 
     #[tokio::test]
@@ -5529,6 +5670,52 @@ def build_formato_filename(muestra, codigo, nombre):
         let bad_resp = handle_request(&backend, bad_req, None, None).await.unwrap().unwrap();
         let bad_text = bad_resp.result.unwrap()["content"][0]["text"].as_str().unwrap().to_string();
         assert!(bad_text.contains("[ALERT: BLOB_NOT_FOUND]"));
+
+        // Test uri alias + start_line/end_line pagination.
+        let alias_req = mcp_common::JsonRpcRequest {
+            jsonrpc: "2.0".to_string(),
+            id: Some(json!(4)),
+            method: "tools/call".to_string(),
+            params: Some(json!({
+                "name": "ozy_read_blob",
+                "arguments": {
+                    "uri": "ozymem://blob/test_hash_456",
+                    "start_line": 2,
+                    "end_line": 4
+                }
+            })),
+        };
+        let alias_resp = handle_request(&backend, alias_req, None, None).await.unwrap().unwrap();
+        let alias_text = alias_resp.result.unwrap()["content"][0]["text"].as_str().unwrap().to_string();
+        assert!(alias_text.contains("Lines 2-4 of 10"));
+        assert!(alias_text.contains("Line 2\nLine 3\nLine 4"));
+
+        // Large pages must NOT be re-compacted into another blob.
+        let large_content = (1..=300)
+            .map(|i| format!("Large blob line {i}: {}", "x".repeat(120)))
+            .collect::<Vec<_>>()
+            .join("\n");
+        std::fs::write(blobs_dir.join("large_hash_789.txt"), &large_content).unwrap();
+        let large_req = mcp_common::JsonRpcRequest {
+            jsonrpc: "2.0".to_string(),
+            id: Some(json!(5)),
+            method: "tools/call".to_string(),
+            params: Some(json!({
+                "name": "ozy_read_blob",
+                "arguments": {
+                    "blob_id": "large_hash_789",
+                    "offset": 0,
+                    "limit": 200
+                }
+            })),
+        };
+        let large_resp = handle_request(&backend, large_req, None, None).await.unwrap().unwrap();
+        let large_text = large_resp.result.unwrap()["content"][0]["text"].as_str().unwrap().to_string();
+        assert!(large_text.contains("[OZY_BLOB: large_hash_789]"), "got: {large_text}");
+        assert!(!large_text.contains("OUTPUT_COMPACTED"), "blob read was re-compacted: {large_text}");
+        assert!(large_text.contains("max_chars: 12000"));
+        assert!(large_text.contains("has_more: true"));
+        assert!(large_text.contains("Large blob line 1:"));
 
         let _ = std::fs::remove_dir_all(&tmp_root);
     }

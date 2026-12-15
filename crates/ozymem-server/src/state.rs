@@ -250,8 +250,8 @@ pub fn workspace_uri_to_path(uri: &str) -> Option<PathBuf> {
     Some(PathBuf::from(path_str))
 }
 
-/// Resuelve la raíz del workspace a partir de los parámetros de MCP `initialize` o entorno.
-pub fn resolve_workspace_from_params(params: Option<&Value>) -> Option<PathBuf> {
+/// Resolves the workspace requested explicitly by the MCP client (never reads environment variables).
+pub fn requested_workspace_from_params(params: Option<&Value>) -> Option<PathBuf> {
     let p = params?;
     // 1. workspaceFolders
     if let Some(folders) = p.get("workspaceFolders").and_then(Value::as_array) {
@@ -287,7 +287,35 @@ pub fn resolve_workspace_from_params(params: Option<&Value>) -> Option<PathBuf> 
             }
         }
     }
-    // 5. Variables de entorno comunes
+    None
+}
+
+/// Returns a warning when the global env root points to a different project than initialize.
+pub fn workspace_env_conflict(requested: &Path, env_root: Option<&str>) -> Option<String> {
+    let env_root = env_root?.trim();
+    if env_root.is_empty() {
+        return None;
+    }
+    let env_path = find_project_root_from(Path::new(env_root)).unwrap_or_else(|| PathBuf::from(env_root));
+    let req_canon = requested.canonicalize().unwrap_or_else(|_| requested.to_path_buf());
+    let env_canon = env_path.canonicalize().unwrap_or(env_path);
+    if req_canon == env_canon {
+        None
+    } else {
+        Some(format!(
+            "[ALERT: WORKSPACE_ENV_CONFLICT] OZYGRAM_PROJECT_ROOT='{}' difiere del workspace solicitado '{}'; usando el workspace solicitado.",
+            env_root,
+            requested.display()
+        ))
+    }
+}
+
+/// Resuelve la raíz del workspace a partir de los parámetros de MCP `initialize` o entorno.
+pub fn resolve_workspace_from_params(params: Option<&Value>) -> Option<PathBuf> {
+    if let Some(path) = requested_workspace_from_params(params) {
+        return Some(path);
+    }
+    // 5. Variables de entorno comunes (fallback cuando el cliente no envía workspace)
     for var in &["OZYGRAM_PROJECT_ROOT", "OZY_PROJECT_ROOT", "WORKSPACE_ROOT", "INIT_CWD", "PROJECT_ROOT"] {
         if let Ok(env_path) = std::env::var(var) {
             if !env_path.trim().is_empty() {
